@@ -225,7 +225,7 @@ class RunnerTests(TransactionTestCase):
         self.assertTrue(SecurityEvent.objects.filter(event=SecurityEvent.Event.ADDRESS_IMPORT_FAILED).exists())
         page = english_build()
         self.assertEqual((page["state"], page["active"]), ("failed", False))
-        self.assertIn("4 GB", page["error"])
+        self.assertIn("3 GB", page["error"])
 
     def test_an_unexpected_error_is_logged_with_its_trace_and_shown_without_detail(self):
         with patch("leg_platform.addresses.importer.import_directory", side_effect=ValueError("secret detail")), \

@@ -1318,8 +1318,14 @@ def station_of(egid):
     """The transformer station of a building ({"name", "match"}), if the building is in the current address generation.
 
     Read only, two plain queries (no join across the databases). A row whose EGID left the generation is not shown.
+    An import deletes the generation it replaced right after the switch (D-075): when the building is not found, the
+    published generation is read once more, so that a generation replaced meanwhile does not count as "no station".
     """
     generation = published_generation()
-    if generation is None or not Address.objects.filter(generation=generation, egid=egid).exists():
+    if generation is None:
         return None
+    if not Address.objects.filter(generation=generation, egid=egid).exists():
+        newer = published_generation()
+        if newer is None or newer == generation or not Address.objects.filter(generation=newer, egid=egid).exists():
+            return None
     return TransformerStation.objects.filter(egid=egid).values("name", "match").first()

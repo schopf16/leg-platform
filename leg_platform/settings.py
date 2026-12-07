@@ -343,5 +343,7 @@ LOG_DIRECTORY = usable_log_directory(ENVIRONMENT.log_directory)
 LOGGING = logging_config(LOG_DIRECTORY)
 # The web application starts the import of the address directory when it is due (D-090).
 ADDRESS_IMPORT_AUTOMATIC = ENVIRONMENT.address_import_automatic
+# The cantons whose addresses the import keeps (D-075 amendment 2026-12-07); () = all of Switzerland.
+ADDRESS_DIRECTORY_CANTONS = ENVIRONMENT.address_directory_cantons
 # Whether this server may collect the Datahub messages (D-139); never True with APP_ENV=local.
 DATAHUB_COLLECTION_ALLOWED = ENVIRONMENT.datahub_collection_allowed

@@ -7,7 +7,8 @@ a temporary file next to the directory file and hashed on the way. The SHA-256 i
 published hash, to see whether the file changed; the BFE publishes no checksum (D-117, residual risk).
 
 A new generation stays invisible until one short transaction switches ``PlantRegister``; a failure before that leaves the
-previous generation serving. Rows that fail the checks and rows without EGID are counted and not stored; they never refuse
+published generation serving. At most two generations exist at any time (D-075, D-117): the published one and the one
+being loaded. Rows that fail the checks and rows without EGID are counted and not stored; they never refuse
 the import. The import is refused only when no plant is stored or when the row count moves by more than a fixed factor
 (D-117). The statistic of the last successful import is stored with the register (``PlantRegister``, D-117).
 """
@@ -36,6 +37,7 @@ from .importer import (
     _finish_file,
     _require_free_disk,
     declared_entry_count,
+    require_free_disk_while_loading,
 )
 from .models import Directory, ImportRequest, Plant, PlantRegister
 from .progress import count_rows
@@ -218,18 +220,41 @@ def plant_rows(archive, counts):
         raise ImportFailure(FORMAT_FAILURE) from exc
 
 
-def _delete_generation(generation):
-    """Delete a generation in short statements, each over a bounded list of primary keys."""
-    while pks := list(
-        Plant.objects.filter(generation=generation).order_by().values_list("pk", flat=True)[:PRUNE_BATCH_SIZE]
-    ):
-        Plant.objects.filter(pk__in=pks).delete()
+def _require_claim(claim_token):
+    """``ImportFailure`` when the job no longer holds ``claim_token`` (taken over after a stale heartbeat)."""
+    if not ImportRequest.objects.filter(
+        pk=1, claim_token=claim_token, state=ImportRequest.State.RUNNING
+    ).exists():
+        raise ImportFailure(LEASE_FAILURE)
+
+
+def _delete_generation(generation, claim_token=None):
+    """Delete an unpublished generation in short write transactions, each over a bounded list of primary keys.
+
+    Each batch first checks, with ``claim_token``, that the job still holds the claim, and, inside its write
+    transaction, that ``generation`` is not the published one: a taken-over run never deletes the published
+    generation."""
+    while True:
+        if claim_token is not None:
+            _require_claim(claim_token)
+        with transaction.atomic(using=DIRECTORY_ALIAS):
+            if PlantRegister.objects.filter(pk=1, generation=generation).exists():
+                logger.warning("The published plant register generation was not deleted.")
+                return
+            pks = list(
+                Plant.objects.filter(generation=generation).order_by().values_list("pk", flat=True)[:PRUNE_BATCH_SIZE]
+            )
+            if not pks:
+                return
+            Plant.objects.filter(pk__in=pks).delete()
 
 
 def _insert(rows, progress):
     """Insert one chunk; the claim is checked first (D-090), so a job taken over stops before it writes."""
     if progress is not None and progress.check is not None:
         progress.check()
+    # The same floor as the address import: the run stops and deletes its own rows.
+    require_free_disk_while_loading()
     Plant.objects.bulk_create(rows, batch_size=PLANT_BATCH_SIZE)
     return len(rows)
 
@@ -274,24 +299,28 @@ def _discard_generation(generation):
     try:
         _delete_generation(generation)
     except DatabaseError:
-        # The next successful import deletes every generation that is not the published one.
+        # The next run deletes every generation that is not the published one before it loads.
         logger.warning("An unpublished plant register generation could not be deleted.")
 
 
-def _prune_generations(keep):
-    """Delete every generation except ``keep``, the published one (as ``importer.prune_old_generations``, M4)."""
-    old = list(Plant.objects.exclude(generation=keep).order_by().values_list("generation", flat=True).distinct())
+def _prune_generations(claim_token):
+    """Delete every generation except the published one while the job holds ``claim_token`` (as
+    ``importer.prune_generations``, D-075, M4)."""
+    published = PlantRegister.objects.filter(pk=1).values_list("generation", flat=True).first()
+    old = set(Plant.objects.order_by().values_list("generation", flat=True).distinct())
+    old.discard(published)
     for generation in old:
-        _delete_generation(generation)
+        _delete_generation(generation, claim_token)
 
 
-def _prune_quietly(keep, progress):
-    """Delete every generation except ``keep`` after a switch; a database error only leaves them to the next run."""
+def _prune_quietly(claim_token, progress):
+    """Delete every generation except the published one after a switch; a database error or a lost claim only leaves
+    them to the next run."""
+    if progress is not None:
+        progress.phase("finishing")
     try:
-        if progress is not None:
-            progress.phase("finishing")
-        _prune_generations(keep)
-    except DatabaseError:
+        _prune_generations(claim_token)
+    except (DatabaseError, ImportFailure):
         logger.warning("Old plant register generations could not be deleted.")
 
 
@@ -332,15 +361,15 @@ def _publish(archive, checksum, data_date, progress, claim_token):
     A failure (``Exception``) deletes the rows of the unpublished generation. A stop (``jobs.WorkerStopped`` and the
     other ``BaseException`` that are no ``Exception``) does not: the deletion could outlast the stop timeout of the
     service, which would then kill the process before the interruption is recorded and the job queued again (D-133).
-    The rows stay invisible (``PlantRegister.generation`` names the published generation); the next successful run
-    deletes them, also when its file is unchanged.
+    The rows stay invisible (``PlantRegister.generation`` names the published generation); the next run deletes them
+    before it loads, or after its check when its file is unchanged. At most two generations exist at any time (D-075).
     """
     register, _created = PlantRegister.objects.get_or_create(pk=1)
     if register.row_count > 0 and register.checksum == checksum:
         values = {"data_date": data_date, "imported_at": timezone.now(), "address_count": _address_count()}
         _switch(register.generation, register.generation, claim_token, values)
         # What a stopped or killed run left behind (usually nothing).
-        _prune_quietly(register.generation, None)
+        _prune_quietly(claim_token, None)
         return register.row_count
     previous = register.generation
     previous_count = register.row_count
@@ -350,6 +379,8 @@ def _publish(archive, checksum, data_date, progress, claim_token):
     if progress is not None:
         progress.phase("importing")
         progress.set_figures(data_date=data_date)
+    # What stopped or failed runs left: only the published generation stays while this one loads (D-075).
+    _prune_generations(claim_token)
     try:
         stored, counts = _load_generation(archive, generation, progress)
         _require_plausible(stored, previous_count)
@@ -367,7 +398,7 @@ def _publish(archive, checksum, data_date, progress, claim_token):
         _discard_generation(generation)
         raise
     # Only the new generation is kept after the switch: every other one, not just the previous one (M4).
-    _prune_quietly(generation, progress)
+    _prune_quietly(claim_token, progress)
     # After the claim is still ours: no write follows the checkpoint.
     _finish_file()
     return stored

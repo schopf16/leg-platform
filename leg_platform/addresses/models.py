@@ -29,6 +29,9 @@ class Directory(models.Model):
     # Whether the published generation carries the building identifier (EGID, D-049). A generation published
     # before that was added has none: it is replaced by the next import even if the checksum is unchanged.
     has_egid = models.BooleanField(default=False, editable=False)
+    # The cantons the published generation keeps (``settings.ADDRESS_DIRECTORY_CANTONS`` at its import, D-075 amendment
+    # 2026-12-07): sorted codes separated by commas, "" = all of Switzerland. Another value than the setting imports again.
+    cantons = models.CharField(max_length=80, blank=True, default="", editable=False)
     # Import lease against concurrent imports (importer.py).
     import_token = models.UUIDField(null=True, editable=False)
     import_lease_until = models.DateTimeField(null=True, editable=False)

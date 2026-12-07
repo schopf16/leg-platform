@@ -94,7 +94,7 @@ def sha256_of(source):
 
 def _verify(connection):
     """The installed file is what the running code expects (the checks of the import, ``importer``)."""
-    from .importer import _has_lookup_rows, _is_intact  # the importer is loaded only where it is used
+    from .importer import _has_lookup_rows, _is_intact, canton_filter  # the importer is loaded only where it is used
 
     executor = MigrationExecutor(connection)
     loader = executor.loader
@@ -114,6 +114,17 @@ def _verify(connection):
         raise InstallError("The file lacks the lookup tables of the address suggestions.")
     if not _is_intact(directory):
         raise InstallError("The file is damaged: the integrity check or the address count failed.")
+    if directory.cantons != canton_filter():
+        # The next import would replace it at once (D-075 amendment 2026-12-07).
+        raise InstallError(
+            "The file was built with another canton filter (ADDRESS_DIRECTORY_CANTONS). "
+            "Build it again with the filter of this instance."
+        )
+    if directory.import_token is not None or directory.import_lease_until is not None:
+        # The lease of the machine that built the file; no import runs here (the claim is held), so it is stale and
+        # would refuse every import for up to six hours.
+        Directory.objects.filter(pk=1).update(import_token=None, import_lease_until=None)
+        directory.refresh_from_db()
     return directory
 
 

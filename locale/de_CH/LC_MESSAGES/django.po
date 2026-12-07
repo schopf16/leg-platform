@@ -684,10 +684,10 @@ msgid "The free disk space could not be checked."
 msgstr "Der freie Speicherplatz konnte nicht geprüft werden."
 
 msgid ""
-"There is not enough free disk space for the import (at least 4 GB are "
+"There is not enough free disk space for the import (at least 3 GB are "
 "needed)."
 msgstr ""
-"Für den Import ist nicht genug freier Speicherplatz vorhanden (mindestens 4 "
+"Für den Import ist nicht genug freier Speicherplatz vorhanden (mindestens 3 "
 "GB nötig)."
 
 msgid ""

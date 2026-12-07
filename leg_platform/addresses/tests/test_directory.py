@@ -40,7 +40,7 @@ from leg_platform.addresses.jobs import request_import
 from leg_platform.addresses.keys import fold, key, prefix_range
 from leg_platform.addresses.limits import allow_request
 from leg_platform.addresses.models import (
-    Address, Directory, ImportQueueEntry, ImportRequest, Municipality, PlantRegister,
+    Address, AddressStreet, Directory, ImportQueueEntry, ImportRequest, Municipality, PlantRegister,
 )
 from leg_platform.addresses.router import AddressRouter
 from leg_platform.addresses.services import approximate_matches, clean_input, directory_status, lookup
@@ -670,7 +670,7 @@ class DirectoryDatabaseTests(TestCase):
         self.assertEqual(busy_timeout, storage.BUSY_TIMEOUT_SECONDS * 1000)
         self.assertEqual(synchronous, 1)  # NORMAL
 
-    def test_verified_import_publishes_and_keeps_the_previous_generation(self):
+    def test_verified_import_publishes_and_deletes_the_generation_published_before(self):
         session = session_for()
         with patch.object(importer.requests, "Session", return_value=session):
             self.assertEqual(importer.import_directory(), 1)
@@ -678,16 +678,16 @@ class DirectoryDatabaseTests(TestCase):
         self.assertEqual({call.args[0] for call in session.get.call_args_list}, {importer.ITEM_URL, importer.ASSET_URL})
         directory = Directory.objects.get(pk=1)
         self.assertNotEqual(directory.generation, self.generation)
-        # The previous generation is kept (retention of D-075): two rows, two generations.
-        self.assertEqual(Address.objects.count(), 2)
-        self.assertEqual(Address.objects.filter(generation=self.generation).count(), 1)
+        # At most two generations (D-075, owner decision 2026-12-07): after the switch only the new one stays.
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {directory.generation})
+        self.assertFalse(Municipality.objects.filter(generation=self.generation).exists())
         self.assertEqual(lookup({"street": "Example"})["results"][0]["locality"], "Example Town")
         self.assertEqual(lookup({"street": "Previous"})["results"], [])
         # The lease is released after the import.
         self.assertIsNone(directory.import_token)
         self.assertIsNone(directory.import_lease_until)
 
-    def test_only_the_current_and_the_previous_generation_are_kept(self):
+    def test_only_the_new_generation_is_kept_after_an_import(self):
         oldest, older = uuid.uuid4(), uuid.uuid4()
         Address.objects.bulk_create([
             Address(generation=generation, street=f"Old {number}", house_number="1",
@@ -697,11 +697,30 @@ class DirectoryDatabaseTests(TestCase):
         with patch.object(importer, "PRUNE_BATCH_SIZE", 2):
             importer._publish(io.BytesIO(archive_bytes()), "1" * 64, timezone.localdate())
         current = Directory.objects.get(pk=1).generation
-        self.assertEqual(
-            set(Address.objects.values_list("generation", flat=True)), {current, self.generation},
-        )
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {current})
         self.assertEqual(Address.objects.filter(generation=current).count(), 1)
-        self.assertEqual(Address.objects.filter(generation=self.generation).count(), 1)
+
+    def test_while_a_generation_loads_only_the_published_one_and_the_loading_one_exist(self):
+        # Leftovers of stopped or failed runs are deleted before the new generation loads (D-075, D-133).
+        leftover = uuid.uuid4()
+        # ``create`` fills the lookup tables of the leftover too.
+        Address.objects.create(
+            generation=leftover, street="Leftover", house_number="1", postal_code="9999", locality="Example Town",
+        )
+        self.assertTrue(AddressStreet.objects.filter(generation=leftover).exists())
+        seen = []
+        original = importer._insert_chunk
+
+        def watching(chunk, token):
+            original(chunk, token)
+            seen.append(set(Address.objects.values_list("generation", flat=True)))
+
+        with patch.object(importer, "_insert_chunk", watching):
+            importer._publish(io.BytesIO(archive_bytes()), "1" * 64, timezone.localdate())
+        current = Directory.objects.get(pk=1).generation
+        self.assertEqual(seen, [{self.generation, current}])
+        self.assertFalse(AddressStreet.objects.filter(generation=leftover).exists())
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {current})
 
     def test_old_generations_are_deleted_in_batches_of_the_configured_size(self):
         old = uuid.uuid4()
@@ -710,8 +729,9 @@ class DirectoryDatabaseTests(TestCase):
                     postal_code="9999", locality="Example Town")
             for number in range(7)
         ])
+        token = importer._acquire_lease()
         with CaptureQueriesContext(connections["addresses"]) as queries, patch.object(importer, "PRUNE_BATCH_SIZE", 3):
-            deleted = importer.prune_old_generations({self.generation})
+            deleted = importer.prune_generations(token)
         self.assertEqual(deleted, 7)
         # The lookup tables (places, streets) are emptied with one statement each, so the address statements are counted.
         deletes = [
@@ -721,21 +741,132 @@ class DirectoryDatabaseTests(TestCase):
         self.assertEqual(len(deletes), 3)  # 3 + 3 + 1 rows
         self.assertEqual(list(Address.objects.values_list("generation", flat=True)), [self.generation])
 
-    def test_nothing_is_deleted_when_every_generation_is_kept(self):
+    def test_nothing_is_deleted_when_only_the_published_generation_exists(self):
+        token = importer._acquire_lease()
         with CaptureQueriesContext(connections["addresses"]) as queries:
-            self.assertEqual(importer.prune_old_generations({self.generation}), 0)
-        # The only statements are the clean-up of orphan rows of the lookup tables; no address is deleted.
+            self.assertEqual(importer.prune_generations(token), 0)
         self.assertFalse([
             query for query in queries if query["sql"].startswith("DELETE") and 'FROM "addresses_address"' in query["sql"]
         ])
         self.assertEqual(Address.objects.count(), 1)
+
+    def test_a_lost_lease_stops_the_clean_up(self):
+        leftover = uuid.uuid4()
+        Address.objects.create(
+            generation=leftover, street="Leftover", house_number="1", postal_code="9999", locality="Example Town",
+        )
+        token = importer._acquire_lease()
+        # Taken over: the lease names another import now.
+        Directory.objects.filter(pk=1).update(import_token=uuid.uuid4())
+        with self.assertRaisesMessage(importer.ImportFailure, "The import lease was lost."):
+            importer.prune_generations(token)
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {self.generation, leftover})
+
+    def test_the_published_generation_is_never_deleted(self):
+        # Also when a taken-over import listed a generation that another import has published since (checked per batch,
+        # inside the write transaction of the batch).
+        token = importer._acquire_lease()
+        with patch.object(importer, "_unpublished_generations", return_value={self.generation}),                 self.assertLogs("leg_platform.addresses.importer", level="WARNING") as logs:
+            self.assertEqual(importer.prune_generations(token), 0)
+        with self.assertLogs("leg_platform.addresses.importer", level="WARNING"):
+            self.assertEqual(importer._delete_generation(self.generation), 0)
+        self.assertEqual(logs.output, [
+            "WARNING:leg_platform.addresses.importer:The published address directory generation was not deleted."
+        ])
+        self.assertEqual(Address.objects.filter(generation=self.generation).count(), 1)
+        self.assertTrue(Municipality.objects.filter(generation=self.generation).exists())
+
+    def test_a_lookup_of_a_generation_that_vanished_answers_nothing_without_an_error(self):
+        # A lookup that read the generation just before an import deleted it (D-075): no result, no notice, no error.
+        vanished = Directory.objects.get(pk=1)
+        vanished.generation = uuid.uuid4()
+        status = {"status": "available", "data_date": None, "stale": False, "warning": ""}
+        values = {"street": "Previous Street", "house_number": "1", "postal_code": "9999", "locality": "Example Town"}
+        with patch("leg_platform.addresses.services.directory_status", return_value=(status, vanished)):
+            self.assertEqual(lookup({"street": "Previous"})["results"], [])
+            self.assertEqual(lookup(values, mode="locality")["results"], [])
+            answer = lookup({**values, "house_number": "2"}, mode="check")
+        self.assertFalse(answer["match"])
+        self.assertEqual((answer["warning"], answer["proposals"]), ("", []))
+        # The published generation still warns about an unknown address.
+        self.assertTrue(lookup({**values, "house_number": "2"}, mode="check")["warning"])
+
+    CANTON_CSV = (
+        "STN_LABEL;ADR_NUMBER;ZIP_LABEL;BDG_EGID;ADR_EDID;ADR_EASTING;ADR_NORTHING;COM_NAME;COM_CANTON\n"
+        "Bern Street;1;3000 Bern;1;0;2600001;1200001;Bern;BE\n"
+        "Bern Street;2;3000 Bern;2;0;2600001;1200001;Bern;BE\n"
+        "Zurich Street;1;8000 Zurich;3;0;2600002;1200002;Zurich;ZH\n"
+        "Unknown Street;1;9997 Third;4;0;;;;\n"
+    )
+
+    @override_settings(ADDRESS_DIRECTORY_CANTONS=("BE",))
+    def test_a_canton_filter_keeps_only_the_addresses_of_those_cantons(self):
+        # D-075 amendment 2026-12-07: stage loads canton Bern only; the download stays the national file.
+        self.assertEqual(importer._publish(io.BytesIO(archive_bytes(self.CANTON_CSV)), "1" * 64, timezone.localdate()), 2)
+        directory = Directory.objects.get(pk=1)
+        self.assertEqual((directory.cantons, directory.row_count), ("BE", 2))
+        rows = Address.objects.filter(generation=directory.generation)
+        self.assertEqual(sorted(rows.values_list("street", "house_number")), [("Bern Street", "1"), ("Bern Street", "2")])
+        self.assertEqual(
+            list(Municipality.objects.filter(generation=directory.generation).values_list("canton", "name")),
+            [("BE", "Bern")],
+        )
+        # The administration offers the municipalities of the loaded cantons only (D-118).
+        from leg_platform.addresses.admin import directory_municipalities
+
+        self.assertEqual(directory_municipalities(), [("BE", "Bern")])
+        self.assertTrue(importer._is_published(directory, "1" * 64, repair=False))
+
+    @override_settings(ADDRESS_DIRECTORY_CANTONS=("AG",))
+    def test_a_filter_that_keeps_nothing_refuses_the_import_and_keeps_the_published_generation(self):
+        with self.assertRaisesMessage(importer.ImportFailure, "Empty directory."):
+            importer._publish(io.BytesIO(archive_bytes(self.CANTON_CSV)), "1" * 64, timezone.localdate())
+        self.assertEqual(Directory.objects.get(pk=1).generation, self.generation)
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {self.generation})
+
+    def test_a_changed_canton_filter_imports_the_same_file_again(self):
+        archive = archive_bytes(self.CANTON_CSV)
+        self.assertEqual(importer._publish(io.BytesIO(archive), "1" * 64, timezone.localdate()), 4)
+        whole = Directory.objects.get(pk=1)
+        self.assertEqual(whole.cantons, "")
+        # Without a value the same file counts as published (unchanged behaviour).
+        self.assertEqual(importer._published_row_count("1" * 64, repair=False), 4)
+        with override_settings(ADDRESS_DIRECTORY_CANTONS=("BE",)):
+            self.assertIsNone(importer._published_row_count("1" * 64, repair=False))
+            self.assertFalse(importer._repair_is_needed("1" * 64))
+            self.assertEqual(importer._publish(io.BytesIO(archive), "1" * 64, timezone.localdate()), 2)
+            filtered = Directory.objects.get(pk=1)
+            self.assertNotEqual(filtered.generation, whole.generation)
+            self.assertEqual((filtered.cantons, filtered.checksum), ("BE", "1" * 64))
+            self.assertEqual(importer._published_row_count("1" * 64, repair=False), 2)
+        # At most two generations: the national one is gone.
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {filtered.generation})
+        # And back to the whole country.
+        self.assertIsNone(importer._published_row_count("1" * 64, repair=False))
+        self.assertEqual(importer._publish(io.BytesIO(archive), "1" * 64, timezone.localdate()), 4)
+        self.assertEqual(Directory.objects.get(pk=1).cantons, "")
+
+    def test_the_not_found_notice_is_silent_outside_the_loaded_cantons(self):
+        Directory.objects.filter(pk=1).update(cantons="BE")
+        outside = {"street": "Bahnhofstrasse", "house_number": "1", "postal_code": "8000", "locality": "Zurich"}
+        answer = lookup(outside, mode="check")
+        self.assertFalse(answer["match"])
+        self.assertEqual((answer["warning"], answer["proposals"]), ("", []))
+        self.assertEqual(lookup({"street": "Bahnhof", "postal_code": "8000"})["results"], [])
+        # A postal code of the loaded data still gets the notice.
+        inside = {"street": "Previous Street", "house_number": "2", "postal_code": "9999", "locality": "Example Town"}
+        self.assertTrue(lookup(inside, mode="check")["warning"])
+        # Without a filter an unknown postal code gets the notice as before.
+        Directory.objects.filter(pk=1).update(cantons="")
+        self.assertTrue(lookup(outside, mode="check")["warning"])
 
     def test_a_failing_cleanup_does_not_fail_the_published_import(self):
         old = uuid.uuid4()
         Address.objects.create(
             generation=old, street="Old", house_number="1", postal_code="9999", locality="Example Town",
         )
-        with patch.object(importer, "prune_old_generations", side_effect=DatabaseError("private detail")), \
+        # The clean-up before the load succeeds (mocked: the leftover stays), the one after the switch fails.
+        with patch.object(importer, "prune_generations", side_effect=[0, DatabaseError("private detail")]), \
                 patch.object(importer, "_finish_file"):
             with self.assertLogs("leg_platform.addresses.importer", level="WARNING") as logs:
                 count = importer._publish(io.BytesIO(archive_bytes()), "1" * 64, timezone.localdate())
@@ -746,22 +877,24 @@ class DirectoryDatabaseTests(TestCase):
         ])
         self.assertTrue(Address.objects.filter(generation=old).exists())
 
-    def test_a_failed_import_deletes_nothing(self):
-        old = uuid.uuid4()
-        Address.objects.create(
-            generation=old, street="Old", house_number="1", postal_code="9999", locality="Example Town",
-        )
-        with patch.object(importer, "prune_old_generations") as prune, self.assertRaises(importer.ImportFailure):
-            importer._publish(io.BytesIO(archive_bytes(HEADER + "Bad;1;invalid;x;x\n")), "1" * 64, timezone.localdate())
-        prune.assert_not_called()
-        self.assertEqual(Address.objects.count(), 2)
+    def test_a_failed_import_keeps_the_published_generation_and_deletes_only_its_own_rows(self):
+        text = HEADER + "Chunk Street 1;1;9999 Town;x;x\nBad;1;invalid;x;x\n"
+        with patch.object(importer, "CHUNK_ROWS", 1), \
+                patch.object(importer, "prune_generations", wraps=importer.prune_generations) as prune, \
+                self.assertRaises(importer.ImportFailure):
+            importer._publish(io.BytesIO(archive_bytes(text)), "1" * 64, timezone.localdate())
+        # Only the clean-up before the load ran; no clean-up after a switch.
+        self.assertEqual(prune.call_count, 1)
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {self.generation})
+        self.assertEqual(Directory.objects.get(pk=1).generation, self.generation)
+        self.assertEqual(lookup({"street": "Previous"})["results"][0]["street"], "Previous Street")
 
     def test_the_same_checksum_deletes_nothing(self):
         old = uuid.uuid4()
         Address.objects.create(
             generation=old, street="Old", house_number="1", postal_code="9999", locality="Example Town",
         )
-        with patch.object(importer, "prune_old_generations") as prune:
+        with patch.object(importer, "prune_generations") as prune:
             importer._publish(io.BytesIO(b"not parsed"), "0" * 64, timezone.localdate())
         prune.assert_not_called()
 
@@ -885,7 +1018,7 @@ class DirectoryDatabaseTests(TestCase):
         Directory.objects.filter(pk=1).update(import_lease_until=timezone.now() - timedelta(seconds=1))
         importer._publish(io.BytesIO(archive_bytes()), "2" * 64, timezone.localdate())
         self.assertFalse(Address.objects.filter(generation=orphan).exists())
-        self.assertEqual(Address.objects.count(), 2)
+        self.assertEqual(Address.objects.count(), 1)
 
     def _publish_stopped_after_the_first_chunk(self, stop=jobs.WorkerStopped):
         """Publish three chunks; the stop signal arrives after the first one was committed (what ``worker.request_stop``
@@ -901,7 +1034,7 @@ class DirectoryDatabaseTests(TestCase):
 
         with patch.object(importer, "CHUNK_ROWS", 1), patch.object(importer, "_insert_chunk", stopping), \
                 patch.object(importer, "_delete_generation", wraps=importer._delete_generation) as delete, \
-                patch.object(importer, "prune_old_generations") as prune:
+                patch.object(importer, "prune_generations", wraps=importer.prune_generations) as prune:
             with self.assertRaises(stop):
                 importer._publish(io.BytesIO(archive_bytes(text)), "2" * 64, timezone.localdate())
         self.assertEqual(inserted, [1])
@@ -912,7 +1045,8 @@ class DirectoryDatabaseTests(TestCase):
         # process was killed and the lease blocked every import for six hours.
         delete, prune = self._publish_stopped_after_the_first_chunk()
         delete.assert_not_called()
-        prune.assert_not_called()
+        # Only the clean-up before the load ran (nothing was left to delete).
+        self.assertEqual(prune.call_count, 1)
         directory = Directory.objects.get(pk=1)
         self.assertIsNone(directory.import_token)
         self.assertIsNone(directory.import_lease_until)
@@ -930,26 +1064,37 @@ class DirectoryDatabaseTests(TestCase):
         for stop in (KeyboardInterrupt, SystemExit):
             with self.subTest(stop=stop.__name__):
                 delete, _prune = self._publish_stopped_after_the_first_chunk(stop)
-                delete.assert_not_called()
+                # The stopped run deletes nothing of its own; only the clean-up before its load (with the lease token)
+                # deletes what the run before it left.
+                self.assertTrue(all(len(call.args) == 2 for call in delete.call_args_list))
+                self.assertEqual(Address.objects.exclude(generation=self.generation).values("generation").distinct().count(), 1)
                 self.assertIsNone(Directory.objects.get(pk=1).import_token)
 
     def test_the_next_successful_import_deletes_the_rows_a_stopped_import_left(self):
         self._publish_stopped_after_the_first_chunk()
         leftover = set(Address.objects.exclude(generation=self.generation).values_list("generation", flat=True))
         self.assertEqual(len(leftover), 1)
-        importer._publish(io.BytesIO(archive_bytes()), "3" * 64, timezone.localdate())
+        deleted_before_the_load = []
+        original = importer._insert_chunk
+
+        def watching(chunk, token):
+            deleted_before_the_load.append(not Address.objects.filter(generation__in=leftover).exists())
+            original(chunk, token)
+
+        with patch.object(importer, "_insert_chunk", watching):
+            importer._publish(io.BytesIO(archive_bytes()), "3" * 64, timezone.localdate())
         current = Directory.objects.get(pk=1).generation
-        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {current, self.generation})
-        self.assertFalse(Address.objects.filter(generation__in=leftover).exists())
+        self.assertEqual(deleted_before_the_load, [True])
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {current})
 
     def test_an_ordinary_failure_still_deletes_the_unpublished_rows_before_the_release(self):
         text = HEADER + "Chunk Street 1;1;9999 Town;x;x\nBad;1;invalid;x;x\n"
         order = []
         original_delete, original_release = importer._delete_generation, importer._release_lease
 
-        def deleting(generation):
+        def deleting(generation, token=None):
             order.append("delete")
-            return original_delete(generation)
+            return original_delete(generation, token)
 
         def releasing(token):
             order.append("release")
@@ -1088,8 +1233,8 @@ class DirectoryDatabaseTests(TestCase):
         directory = Directory.objects.get(pk=1)
         self.assertEqual(directory.checksum, "1" * 64)
         self.assertNotEqual(directory.generation, self.generation)
-        # Retention of D-075 is unchanged: the previous generation is kept.
-        self.assertEqual(Address.objects.filter(generation=self.generation).count(), 1)
+        # Only the new generation stays (D-075).
+        self.assertFalse(Address.objects.filter(generation=self.generation).exists())
 
     def test_the_integrity_check_needs_every_one_of_its_conditions(self):
         directory = Directory.objects.get(pk=1)
@@ -1207,23 +1352,47 @@ class DirectoryDatabaseTests(TestCase):
         self.assertEqual(Address.objects.count(), 1)
         self.assertEqual(logs.output, [
             "WARNING:leg_platform.addresses.importer:Address directory import refused: "
-            "less than 4 GB free on the disk of the directory file."
+            "less than 3 GB free on the disk of the directory file."
         ])
         folder = str(Path(str(connections["addresses"].settings_dict["NAME"])).parent)
         self.assertNotIn(folder, logs.output[0])
 
     def test_exactly_the_minimum_of_free_disk_is_enough_and_only_the_directory_disk_is_measured(self):
-        self.assertEqual(importer.MIN_FREE_DISK_BYTES, 4 * 1024**3)
+        self.assertEqual(importer.MIN_FREE_DISK_BYTES, 3 * 1024**3)
         enough = types.SimpleNamespace(total=10**12, used=0, free=importer.MIN_FREE_DISK_BYTES)
         with patch.object(importer.shutil, "disk_usage", return_value=enough) as usage:
             with patch.object(importer.requests, "Session", return_value=session_for()):
                 self.assertEqual(importer.import_directory(), 1)
         # One disk: the folder of the directory file. The system temporary folder is not measured (it can be
         # a small memory file system) because nothing is written there.
+        # The start check and the check before the one chunk.
         self.assertEqual(
             [call.args[0] for call in usage.call_args_list],
-            [Path(str(connections["addresses"].settings_dict["NAME"])).parent],
+            [Path(str(connections["addresses"].settings_dict["NAME"])).parent] * 2,
         )
+
+    def test_a_disk_that_fills_while_loading_stops_the_import_and_keeps_the_published_generation(self):
+        # The start check rests on estimates (D-075): the free space is checked again before every chunk.
+        text = HEADER + "".join(f"Chunk Street {number};1;9999 Town;x;x\n" for number in range(3))
+        free = iter([importer.MIN_FREE_DISK_WHILE_LOADING, importer.MIN_FREE_DISK_WHILE_LOADING - 1])
+        usage = lambda _folder: types.SimpleNamespace(total=10**12, used=0, free=next(free))  # noqa: E731
+        with patch.object(importer, "CHUNK_ROWS", 1), patch.object(importer.shutil, "disk_usage", side_effect=usage),                 self.assertLogs("leg_platform.addresses.importer", level="WARNING") as logs,                 self.assertRaisesMessage(importer.ImportFailure, "Not enough free disk space for an import."):
+            importer._publish(io.BytesIO(archive_bytes(text)), "1" * 64, timezone.localdate())
+        self.assertIn("Import stopped: less than 1 GB free", logs.output[0])
+        directory = Directory.objects.get(pk=1)
+        self.assertEqual((directory.generation, directory.import_token), (self.generation, None))
+        # The first chunk was loaded and deleted again with the failure.
+        self.assertEqual(set(Address.objects.values_list("generation", flat=True)), {self.generation})
+
+    def test_the_import_logs_its_canton_filter(self):
+        with patch.object(importer.requests, "Session", return_value=session_for()),                 self.assertLogs("leg_platform.addresses.importer", level="INFO") as logs:
+            importer.import_directory()
+        self.assertIn("INFO:leg_platform.addresses.importer:Address directory import with canton filter: all cantons",
+                      logs.output)
+        with override_settings(ADDRESS_DIRECTORY_CANTONS=("BE", "SO")),                 patch.object(importer.requests, "Session", return_value=session_for()),                 self.assertLogs("leg_platform.addresses.importer", level="INFO") as logs:
+            importer.import_directory()
+        self.assertIn("INFO:leg_platform.addresses.importer:Address directory import with canton filter: BE,SO",
+                      logs.output)
 
     def test_the_downloaded_archive_is_written_next_to_the_directory_file_not_to_the_system_temporary_folder(self):
         directory_folder = Path(str(connections["addresses"].settings_dict["NAME"])).parent
@@ -1288,8 +1457,9 @@ class DirectoryDatabaseTests(TestCase):
                     postal_code="9999", locality="Example Town")
             for number in range(2000)
         ])
+        token = importer._acquire_lease()
         with CaptureQueriesContext(connections["addresses"]) as queries:
-            self.assertEqual(importer.prune_old_generations({self.generation}), 2000)
+            self.assertEqual(importer.prune_generations(token), 2000)
         deletes = [
             query["sql"] for query in queries
             if query["sql"].startswith("DELETE") and 'FROM "addresses_address"' in query["sql"]
@@ -1303,7 +1473,7 @@ class DirectoryDatabaseTests(TestCase):
             generation=old, street="Old", house_number="1", postal_code="9999", locality="Example Town",
         )
         error = OperationalError("too many SQL variables")
-        with patch.object(importer, "prune_old_generations", side_effect=error), patch.object(importer, "_finish_file"):
+        with patch.object(importer, "prune_generations", side_effect=[0, error]), patch.object(importer, "_finish_file"):
             with self.assertLogs("leg_platform.addresses.importer", level="WARNING") as logs:
                 importer._publish(io.BytesIO(archive_bytes()), "1" * 64, timezone.localdate())
         self.assertEqual(len(logs.output), 1)
@@ -3161,7 +3331,7 @@ class MigrateTests(SimpleTestCase):
             })
             self.assertEqual(directory_columns, {
                 "id", "generation", "data_date", "imported_at", "checksum", "content_changed_at", "row_count",
-                "has_egid", "import_token", "import_lease_until",
+                "has_egid", "cantons", "import_token", "import_lease_until",
             })
             self.assertEqual(address_indexes, {
                 "addr_generation_postal_street": [
@@ -3205,7 +3375,7 @@ class MigrateTests(SimpleTestCase):
                 ("addresses", "0023_importrequest_worker_seen_at"),
                 ("addresses", "0024_address_generation_egid_index"),
                 ("addresses", "0025_municipalities"), ("addresses", "0026_clear_service_postal_codes"),
-                ("addresses", "0027_service_municipalities"),
+                ("addresses", "0027_service_municipalities"), ("addresses", "0028_directory_cantons"),
                 ("addresses", "0014_housekeepingerror_housekeepingstatus_notify_email_and_more"),
                 ("addresses", "0013_housekeepingstatus"),
             })

@@ -7,6 +7,7 @@ import socket
 import threading
 import time
 import uuid
+import types
 import zipfile
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -489,6 +490,56 @@ class PublicationTests(TestCase):
         self.publish([plant_line(1), plant_line(2)])
         self.assertFalse(Plant.objects.filter(generation=stray).exists())
         self.assertEqual(Plant.objects.count(), 2)
+
+    def test_while_a_generation_loads_only_the_published_one_and_the_loading_one_exist(self):
+        # At most two generations (D-075, owner decision 2026-12-07): leftovers go before the new generation loads.
+        self.publish([plant_line(1), plant_line(2)])
+        published = PlantRegister.objects.get(pk=1).generation
+        leftover = uuid.uuid4()
+        Plant.objects.create(
+            generation=leftover, xtf_id="leftover", egid=7, subcategory="subcat_1", total_power_kw=Decimal("1"),
+        )
+        seen = []
+        original = plants._insert
+
+        def watching(rows, progress):
+            stored = original(rows, progress)
+            seen.append(set(Plant.objects.values_list("generation", flat=True)))
+            return stored
+
+        with patch.object(plants, "_insert", watching):
+            self.publish([plant_line(3), plant_line(4)], checksum="e" * 64)
+        current = PlantRegister.objects.get(pk=1).generation
+        self.assertEqual(seen, [{published, current}])
+        self.assertEqual(set(Plant.objects.values_list("generation", flat=True)), {current})
+
+    def test_a_run_that_lost_its_claim_never_deletes_the_published_generation(self):
+        self.publish([plant_line(1), plant_line(2)])
+        published = PlantRegister.objects.get(pk=1).generation
+        leftover = uuid.uuid4()
+        Plant.objects.create(
+            generation=leftover, xtf_id="leftover", egid=7, subcategory="subcat_1", total_power_kw=Decimal("1"),
+        )
+        ImportRequest.objects.filter(pk=1).update(claim_token=uuid.uuid4())
+        with self.assertRaisesMessage(importer.ImportFailure, plants.LEASE_FAILURE):
+            plants._prune_generations(self.claim)
+        # A generation listed before another run published it: refused inside the write transaction of the batch.
+        with self.assertLogs("leg_platform.addresses.plants", level="WARNING") as logs:
+            plants._delete_generation(published)
+        self.assertEqual(logs.output, [
+            "WARNING:leg_platform.addresses.plants:The published plant register generation was not deleted."
+        ])
+        self.assertEqual(set(Plant.objects.values_list("generation", flat=True)), {published, leftover})
+
+    def test_a_disk_that_fills_while_loading_stops_the_run_and_keeps_the_published_register(self):
+        self.publish([plant_line(1), plant_line(2)])
+        published = PlantRegister.objects.get(pk=1).generation
+        free = iter([importer.MIN_FREE_DISK_WHILE_LOADING, importer.MIN_FREE_DISK_WHILE_LOADING - 1])
+        usage = lambda _folder: types.SimpleNamespace(total=10**12, used=0, free=next(free))  # noqa: E731
+        with patch.object(plants, "PLANT_CHUNK_ROWS", 1), patch.object(importer.shutil, "disk_usage", side_effect=usage),                 self.assertLogs("leg_platform.addresses.importer", level="WARNING"),                 self.assertRaisesMessage(importer.ImportFailure, "Not enough free disk space for an import."):
+            self.publish([plant_line(3), plant_line(4)], checksum="e" * 64)
+        self.assertEqual(PlantRegister.objects.get(pk=1).generation, published)
+        self.assertEqual(set(Plant.objects.values_list("generation", flat=True)), {published})
 
     def publish_stopped(self, lines, checksum="f" * 64):
         """Publishes ``lines`` in chunks of one; the stop signal of the worker arrives after the first chunk."""
