@@ -3,8 +3,8 @@
 One writer at a time: the import thread of the web process (``runner``), the worker process or an
 operator command (the directory file is read-only for every other thread and process). A new
 generation is inserted in chunked transactions and stays invisible until one short final
-transaction switches the ``Directory`` row; a failure or crash before that leaves the previous
-generation serving.
+transaction switches the ``Directory`` row; a failure or crash before that leaves the published
+generation serving. At most two generations exist at any time (D-075): the published one and the one being loaded.
 """
 
 import csv
@@ -27,6 +27,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import requests
+from django.conf import settings
 from django.db import DatabaseError, connections, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -90,15 +91,22 @@ DOWNLOAD_POLL_SECONDS = 1.0
 BATCH_SIZE = 2000
 # One transaction per chunk: the write lock is held briefly.
 CHUNK_ROWS = 20_000
-# Old generations are deleted in batches of primary keys; at most 900 (SQLite < 3.32 allows 999
+# Unpublished generations are deleted in batches of primary keys; at most 900 (SQLite < 3.32 allows 999
 # host parameters per statement, D-075).
 PRUNE_BATCH_SIZE = 900
-# Import refused below this free space on the disk of the directory file: the downloaded archive
-# (at most 256 MiB, written next to the file, not to the system temporary folder) and about 1.7 GB
-# per generation (3.3 million addresses with the lookup tables and indexes), at least three on disk while
-# importing (the published, the previous and the new one), plus one unpublished generation per stopped run
-# that no import publishing a new generation has pruned yet (D-133); the disk is shared with the instance database.
-MIN_FREE_DISK_BYTES = 4 * 1024**3
+# Import refused below this free space on the disk of the directory file (D-075). At most two generations exist (the
+# published one and the one being loaded; every other one is deleted before loading), so one import grows the file by
+# at most one generation: about 1.7 GB (3.3 million addresses with the lookup tables and indexes), plus the downloaded
+# archive (at most 256 MiB, written next to the file, not to the system temporary folder) and the WAL and SQLite
+# temporary files (a few hundred MB, estimate): about 2.3 GB. The rest (about 0.9 GB) is margin for the estimates and
+# for the instance database on the same disk. Deleting rows does not shrink the file: the next import reuses the freed
+# pages, so the file settles at about two generations. The weekly housekeeping VACUUM (D-119) shrinks it; after a VACUUM,
+# an installed prebuilt file (D-134) or on the first import the next import grows it by a whole generation.
+MIN_FREE_DISK_BYTES = 3 * 1024**3
+# The start check rests on estimates, so the free space is checked again before every chunk (about 20,000 rows, some
+# MB): below this floor the import stops with the same failure and deletes its own rows; the published generation
+# stays. 1 GiB keeps headroom for the instance database on the same disk (the margin of the housekeeping VACUUM, D-119).
+MIN_FREE_DISK_WHILE_LOADING = 1024**3
 # ZIP end records (PKWARE APPNOTE 4.3.16, 4.3.15, 4.3.6), read before ``zipfile`` parses the central directory.
 EOCD_SIGNATURE = b"PK\x05\x06"
 ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
@@ -440,33 +448,66 @@ def address_rows(archive):
         raise ImportFailure("Invalid official archive format.") from exc
 
 
-def _delete_generation(generation):
-    """Delete a generation in short statements, each over a bounded list of primary keys."""
-    deleted = 0
-    while pks := list(
-        Address.objects.filter(generation=generation)
-        .order_by().values_list("pk", flat=True)[:PRUNE_BATCH_SIZE]
+class _PublishedGeneration(Exception):
+    """The generation to delete is the published one: nothing more is deleted."""
+
+
+def _guard_batch(generation, token):
+    """Inside the write transaction of one deletion batch: refuse it when ``generation`` is the published one or, with
+    ``token``, when the lease is no longer ``token``'s (it is renewed otherwise). The write transaction holds the write
+    lock (``transaction_mode`` IMMEDIATE), so no switch can commit between this check and the deletion."""
+    if token is not None and not Directory.objects.filter(pk=1, import_token=token).update(
+        import_lease_until=timezone.now() + IMPORT_LEASE,
     ):
-        deleted += Address.objects.filter(pk__in=pks).delete()[0]
-    # The lookup tables of the generation (a few hundred thousand small rows, one statement each).
-    AddressStreet.objects.filter(generation=generation).delete()
-    AddressPlace.objects.filter(generation=generation).delete()
-    Municipality.objects.filter(generation=generation).delete()
-    return deleted
+        raise ImportFailure("The import lease was lost.")
+    if Directory.objects.filter(pk=1, generation=generation).exists():
+        raise _PublishedGeneration
 
 
-def prune_old_generations(keep):
-    """Delete every generation not in ``keep`` (after the new one is committed, outside a transaction)."""
-    old = list(
-        Address.objects.exclude(generation__in=keep)
-        .order_by().values_list("generation", flat=True).distinct()
-    )
-    deleted = sum(_delete_generation(generation) for generation in old)
-    # What a crashed import left in the lookup tables.
-    AddressStreet.objects.exclude(generation__in=keep).delete()
-    AddressPlace.objects.exclude(generation__in=keep).delete()
-    Municipality.objects.exclude(generation__in=keep).delete()
-    return deleted
+def _delete_generation(generation, token=None):
+    """Delete an unpublished generation in short write transactions, each over a bounded list of primary keys.
+
+    Every transaction first checks that ``generation`` is not the published one and, with ``token``, that the lease
+    is still ours (``_guard_batch``): a taken-over import never deletes the published generation, and a lost lease
+    stops the deletion. Returns the number of deleted addresses."""
+    deleted = 0
+    try:
+        while True:
+            with transaction.atomic(using=DIRECTORY_ALIAS):
+                _guard_batch(generation, token)
+                pks = list(
+                    Address.objects.filter(generation=generation)
+                    .order_by().values_list("pk", flat=True)[:PRUNE_BATCH_SIZE]
+                )
+                if not pks:
+                    # The lookup tables of the generation (a few hundred thousand small rows, one statement each).
+                    AddressStreet.objects.filter(generation=generation).delete()
+                    AddressPlace.objects.filter(generation=generation).delete()
+                    Municipality.objects.filter(generation=generation).delete()
+                    return deleted
+                deleted += Address.objects.filter(pk__in=pks).delete()[0]
+    except _PublishedGeneration:
+        logger.warning("The published address directory generation was not deleted.")
+        return deleted
+
+
+def _unpublished_generations():
+    """Every generation in the file that is not the published one (also what a stopped or crashed import left only in
+    the lookup tables). Each query walks an index that starts with the generation."""
+    published = Directory.objects.filter(pk=1).values_list("generation", flat=True).first()
+    found = set()
+    for model in (Address, Municipality, AddressPlace, AddressStreet):
+        found.update(model.objects.order_by().values_list("generation", flat=True).distinct())
+    found.discard(published)
+    return found
+
+
+def prune_generations(token):
+    """Delete every generation except the published one while ``token`` holds the lease (D-075).
+
+    Called before a new generation is loaded (what stopped or failed runs left) and after the switch (the generation
+    that was published before). Returns the number of deleted addresses."""
+    return sum(_delete_generation(generation, token) for generation in _unpublished_generations())
 
 
 def _acquire_lease(token=None):
@@ -528,8 +569,19 @@ class _Municipalities:
         return found
 
 
+def require_free_disk_while_loading():
+    """Stop a loading import (``ImportFailure``) when the disk of the directory file falls below the floor."""
+    if _free_bytes(_directory_folder()) < MIN_FREE_DISK_WHILE_LOADING:
+        logger.warning(
+            "Import stopped: less than %d GB free on the disk of the directory file.",
+            MIN_FREE_DISK_WHILE_LOADING // 1024**3,
+        )
+        raise ImportFailure("Not enough free disk space for an import.")
+
+
 def _insert_chunk(rows, token):
-    """Insert one chunk in one short transaction and renew the lease."""
+    """Insert one chunk in one short transaction and renew the lease; the free disk is checked first."""
+    require_free_disk_while_loading()
     with transaction.atomic(using=DIRECTORY_ALIAS):
         renewed = Directory.objects.filter(pk=1, import_token=token).update(
             import_lease_until=timezone.now() + IMPORT_LEASE,
@@ -539,15 +591,29 @@ def _insert_chunk(rows, token):
         Address.objects.bulk_create(rows, batch_size=BATCH_SIZE)
 
 
-def _load_generation(archive, generation, token, progress=None):
-    """Insert every row of the archive as the (still invisible) generation; return the count."""
+def canton_filter():
+    """The cantons whose addresses an import keeps (``settings.ADDRESS_DIRECTORY_CANTONS``, D-075 amendment 2026-12-07)
+    as stored in ``Directory.cantons``: sorted codes separated by commas, "" for all of Switzerland."""
+    return ",".join(sorted(getattr(settings, "ADDRESS_DIRECTORY_CANTONS", ())))
+
+
+def _load_generation(archive, generation, token, progress=None, cantons=""):
+    """Insert the rows of the archive as the (still invisible) generation; return the count.
+
+    With ``cantons`` (``canton_filter``) only the rows of a municipality in those cantons are kept; a row without a
+    municipality is left out then (its canton is unknown). Every row is still read and checked."""
+    kept_cantons = frozenset(cantons.split(",")) if cantons else None
     chunk = []
     count = 0
+    read = 0
     municipalities = _Municipalities(generation)
     if progress is not None:
         progress.set_rows_total(count_rows(archive, CSV_NAME, MAX_ROWS))
     for values in address_rows(archive):
+        read += 1
         pair = values.pop("municipality")
+        if kept_cantons is not None and (pair is None or pair[1] not in kept_cantons):
+            continue
         chunk.append(Address(
             generation=generation, municipality_id=None if pair is None else municipalities.key(pair), **values,
         ))
@@ -556,20 +622,24 @@ def _load_generation(archive, generation, token, progress=None):
             _insert_chunk(chunk, token)
             chunk = []
             if progress is not None:
-                progress.rows(count)
+                progress.rows(read)
     if chunk:
         _insert_chunk(chunk, token)
     if progress is not None:
-        progress.rows(count)
+        progress.rows(read)
+    if count == 0:
+        # The file holds no address of the chosen cantons.
+        raise ImportFailure("Empty directory.")
     return count
 
 
 def _discard_generation(generation):
-    """Delete the rows of an unpublished generation (best effort)."""
+    """Delete the rows of the generation this import loaded and did not publish (best effort). No lease is needed:
+    the generation is this import's own, and it is never the published one (checked per batch)."""
     try:
         _delete_generation(generation)
     except DatabaseError:
-        # The next import that publishes a new generation deletes every generation that is not kept.
+        # The next import deletes every generation that is not the published one before it loads.
         logger.warning("An unpublished address directory generation could not be deleted.")
 
 
@@ -614,6 +684,8 @@ def _is_published(directory, checksum, *, repair):
         or directory.checksum != checksum
         # A generation without building identifiers is replaced even if it is the current official file.
         or not directory.has_egid
+        # The same file with another canton filter is imported again (D-075 amendment 2026-12-07).
+        or directory.cantons != canton_filter()
         # A generation whose lookup tables are empty or missing is not usable (self-healing: it is imported again).
         # The same for a generation without municipalities (imported before they were kept, D-049 of 2026-12-02).
         or not _has_lookup_rows(directory)
@@ -670,12 +742,14 @@ def _publish(archive, checksum, data_date, *, repair=False, progress=None):
     (``jobs.WorkerStopped``, ``KeyboardInterrupt``, ``SystemExit``: a ``BaseException`` that is no ``Exception``) does
     not: deleting hundreds of thousands of rows outlasts the stop timeout of the service, which then kills the process
     before the lease is released (stage rehearsal 2026-12-01, D-133). The lease is released at once instead; the rows
-    stay invisible (``Directory.generation`` still names the published generation) until the next import that
-    publishes a new generation deletes them (``prune_old_generations``); an import that returns early because the file
-    is already published deletes nothing (open point, ``docs/DECISIONS.md`` section 15).
+    stay invisible (``Directory.generation`` still names the published generation) until the next import that loads
+    deletes them before it loads (``prune_generations``). At most two generations exist at any time (D-075): the
+    published one and the one being loaded; after the switch the generation published before is deleted.
     """
     token = uuid.uuid4()
     generation = uuid.uuid4()
+    # Read once: the filter of the loaded rows is the one stored with them.
+    cantons = canton_filter()
     try:
         # Inside the ``try``: a stop that arrives right after the lease was taken still releases it.
         _acquire_lease(token)
@@ -684,13 +758,17 @@ def _publish(archive, checksum, data_date, *, repair=False, progress=None):
             raise ImportFailure("Catalogue data date predates the published directory.")
         if _is_published(directory, checksum, repair=repair):
             return directory.row_count
-        previous = directory.generation
         # The day the content changed (D-117 hint): today for another file, the old day for the same one.
-        content_changed_at = timezone.localdate() if directory.checksum != checksum else directory.content_changed_at
+        # Another canton filter changes the content too.
+        changed = directory.checksum != checksum or directory.cantons != cantons
+        content_changed_at = timezone.localdate() if changed else directory.content_changed_at
+        if progress is not None:
+            progress.phase("importing")
+        # What stopped or failed runs left (D-075, D-133): only the published generation stays while this one loads.
+        # A database error fails the import before anything is loaded; the published generation keeps serving.
+        prune_generations(token)
         try:
-            if progress is not None:
-                progress.phase("importing")
-            count = _load_generation(archive, generation, token, progress)
+            count = _load_generation(archive, generation, token, progress, cantons)
             # The centres of the places (distance ranking of the address check), before the generation is published.
             fill_place_centres(generation)
             if progress is not None:
@@ -699,19 +777,21 @@ def _publish(archive, checksum, data_date, *, repair=False, progress=None):
                 switched = Directory.objects.filter(pk=1, import_token=token).update(
                     generation=generation, data_date=data_date, imported_at=timezone.now(),
                     checksum=checksum, row_count=count, has_egid=True, content_changed_at=content_changed_at,
+                    cantons=cantons,
                 )
                 if not switched:
                     raise ImportFailure("The import lease was lost.")
         except Exception:
             _discard_generation(generation)
             raise
-        # Keep the new and the previous generation only (D-075).
+        # Only the new generation stays (D-075). A lookup that read the old generation just before the switch may find
+        # nothing once (accepted: the check is advisory).
+        if progress is not None:
+            progress.phase("finishing")
         try:
-            if progress is not None:
-                progress.phase("finishing")
-            prune_old_generations({generation, previous})
-        except DatabaseError:
-            # The import itself succeeded; the next successful import removes what is left.
+            prune_generations(token)
+        except (DatabaseError, ImportFailure):
+            # The import itself succeeded; the next import deletes what is left before it loads.
             logger.warning("Old address directory generations could not be deleted.")
     finally:
         _release_lease_surely(token)
@@ -746,7 +826,10 @@ def _repair_is_needed(checksum):
         directory = Directory.objects.filter(pk=1).first()
     except DatabaseError:
         return True
-    return directory is not None and bool(directory.imported_at) and directory.checksum == checksum
+    return (
+        directory is not None and bool(directory.imported_at) and directory.checksum == checksum
+        and directory.cantons == canton_filter()
+    )
 
 
 def _require_repair_allowed():
@@ -813,6 +896,8 @@ def import_directory(*, repair=False, progress=None):
             raise ImportFailure("The official directory could not be imported.") from exc
         # Ignore netrc/proxy credentials inherited from an operator environment. The archive goes next to
         # the directory file (unnamed, removed on close), not to the system temporary folder.
+        # Visible in the journal: a wrong value on production would load a part of the country only.
+        logger.info("Address directory import with canton filter: %s", canton_filter() or "all cantons")
         with requests.Session() as session, tempfile.TemporaryFile(dir=_directory_folder()) as archive:
             session.trust_env = False
             if progress is not None:

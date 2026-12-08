@@ -62,6 +62,8 @@ mark_writer()
 LOG_DIRECTORY = ""
 LOGGING = logging_config("")  # noqa: F405
 ADDRESS_IMPORT_AUTOMATIC = False
+# The whole country unless a test sets a filter (D-075 amendment 2026-12-07); a local value never reaches the tests.
+ADDRESS_DIRECTORY_CANTONS = ()
 
 # The E-Mail chapter holds the sender of the instance (D-116). After the migrations of the test database it holds the
 # sender of a test instance; the tests that need other values set them (leg_platform.accounts.tests.helpers,

@@ -206,11 +206,12 @@ class ImporterLookupTests(TestCase):
         for place in AddressPlace.objects.filter(generation=generation):
             self.assertEqual((place.easting, place.northing), (2600001.5, 1200001.25))
 
-    def test_the_previous_generation_keeps_its_lookup_rows_until_it_is_pruned(self):
-        self.publish()
+    def test_the_generation_published_before_loses_its_lookup_rows_after_the_switch(self):
+        # At most two generations (D-075, owner decision 2026-12-07): only the new one stays.
+        generation = self.publish()
 
-        self.assertEqual(places_of(self.generation), {("9999", "Example Town")})
-        self.assertEqual(streets_of(self.generation), {("Previous Street", "9999", "Example Town")})
+        self.assertEqual((places_of(self.generation), streets_of(self.generation)), (set(), set()))
+        self.assertEqual({row.generation for row in AddressStreet.objects.all()}, {generation})
 
     def test_the_lookup_rows_of_a_chunk_and_the_chunk_are_one_transaction(self):
         generation = uuid.uuid4()
@@ -256,10 +257,8 @@ class ImporterLookupTests(TestCase):
 
         generation = self.publish(checksum="2" * 64)
 
-        self.assertEqual(
-            {row.generation for row in AddressStreet.objects.all()}, {generation, self.generation},
-        )
-        self.assertEqual({row.generation for row in AddressPlace.objects.all()}, {generation, self.generation})
+        self.assertEqual({row.generation for row in AddressStreet.objects.all()}, {generation})
+        self.assertEqual({row.generation for row in AddressPlace.objects.all()}, {generation})
         self.assertFalse(Address.objects.filter(generation=stopped).exists())
 
     def test_deleting_a_generation_removes_its_lookup_rows_and_only_theirs(self):
@@ -272,7 +271,7 @@ class ImporterLookupTests(TestCase):
         self.assertFalse(Address.objects.filter(generation=old).exists())
         self.assertEqual(streets_of(self.generation), {("Previous Street", "9999", "Example Town")})
 
-    def test_pruning_removes_the_lookup_rows_of_every_generation_not_kept_and_orphans(self):
+    def test_pruning_removes_the_lookup_rows_of_every_unpublished_generation_and_orphans(self):
         old = uuid.uuid4()
         Address.objects.bulk_create([address(old, "Old Street", "1", ITTIGEN)])
         crashed = uuid.uuid4()  # an import that died after the lookup rows but before the addresses
@@ -282,14 +281,14 @@ class ImporterLookupTests(TestCase):
         )
         AddressPlace.objects.create(generation=crashed, postal_code="1000", locality="Lost", locality_key="lost")
 
-        deleted = importer.prune_old_generations({self.generation})
+        deleted = importer.prune_generations(importer._acquire_lease())
 
         self.assertEqual(deleted, 1)
         self.assertEqual({row.generation for row in AddressStreet.objects.all()}, {self.generation})
         self.assertEqual({row.generation for row in AddressPlace.objects.all()}, {self.generation})
 
-    def test_pruning_with_everything_kept_removes_no_lookup_row(self):
-        importer.prune_old_generations({self.generation})
+    def test_pruning_with_only_the_published_generation_removes_no_lookup_row(self):
+        importer.prune_generations(importer._acquire_lease())
 
         self.assertEqual(AddressPlace.objects.count(), 1)
         self.assertEqual(AddressStreet.objects.count(), 1)
@@ -334,9 +333,7 @@ class ImporterLookupTests(TestCase):
              ("C Street", "1", None)],
         )
         self.assertTrue(importer._is_published(Directory.objects.get(pk=1), "1" * 64, repair=False))
-        # The previous generation is kept with its municipality; a generation that is not kept loses it.
-        self.assertEqual(Municipality.objects.filter(generation=self.generation).count(), 1)
-        importer.prune_old_generations({generation})
+        # The generation published before is deleted after the switch, its municipality with it (D-075).
         self.assertEqual(set(Municipality.objects.values_list("generation", flat=True)), {generation})
 
     def test_a_file_with_more_municipalities_than_the_limit_is_refused_and_leaves_no_rows(self):
@@ -476,7 +473,7 @@ class InPlaceMigrationTests(TransactionTestCase):
         for name in (
             "0020_lookup_tables_and_house_index", "0021_addressplace_centre",
             "0022_import_queue_and_published_figures", "0023_importrequest_worker_seen_at",
-            "0024_address_generation_egid_index", "0025_municipalities",
+            "0024_address_generation_egid_index", "0025_municipalities", "0028_directory_cantons",
         ):
             self.assertTrue(loader.get_migration("addresses", name).in_place, name)
         for name in ("0010_address_coordinates", "0019_importrequest_progress_units_and_more"):

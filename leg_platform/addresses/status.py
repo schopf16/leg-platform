@@ -46,7 +46,7 @@ REASONS = {
     "Another import is running.": _("Another import is running."),
     "The import lease was lost.": _("The import was taken over by another process."),
     "The free disk space could not be checked.": _("The free disk space could not be checked."),
-    "Not enough free disk space for an import.": _("There is not enough free disk space for the import (at least 4 GB are needed)."),
+    "Not enough free disk space for an import.": _("There is not enough free disk space for the import (at least 3 GB are needed)."),
     "Catalogue data date predates the published directory.": _("The official file is older than the directory in use. Nothing was changed."),
     "A repair was tried recently and did not succeed.": _("A repair was tried a short time ago and did not succeed. Try again in a few hours."),
     "Official archive checksum mismatch.": _("The downloaded file does not match its checksum and was discarded."),

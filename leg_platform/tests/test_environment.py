@@ -10,6 +10,7 @@ from django.test import SimpleTestCase
 from leg_platform.environment import (
     DEFAULT_HSTS_SECONDS,
     REPOSITORY_ROOT,
+    SWISS_CANTONS,
     email_backend,
     load_environment,
     security_settings,
@@ -415,6 +416,39 @@ class DatahubCollectionAllowedTests(SimpleTestCase):
             with self.subTest(value=value):
                 with self.assertRaisesMessage(ImproperlyConfigured, "DATAHUB_COLLECTION_ALLOWED"):
                     load_environment(make_env(DATAHUB_COLLECTION_ALLOWED=value))
+
+
+class AddressDirectoryCantonsTests(SimpleTestCase):
+    """ADDRESS_DIRECTORY_CANTONS: the cantons whose addresses the import keeps (D-075 amendment 2026-12-07)."""
+
+    def test_unset_or_empty_means_all_of_switzerland(self):
+        for app_env in ("local", "stage", "production"):
+            with self.subTest(app_env=app_env):
+                self.assertEqual(load_environment(make_env(app_env)).address_directory_cantons, ())
+                self.assertEqual(
+                    load_environment(make_env(app_env, ADDRESS_DIRECTORY_CANTONS=" ")).address_directory_cantons, (),
+                )
+
+    def test_valid_codes_are_normalised_and_sorted(self):
+        for value, expected in (("BE", ("BE",)), (" zh , BE,BE", ("BE", "ZH")), ("AG,AI,AR", ("AG", "AI", "AR"))):
+            with self.subTest(value=value):
+                config = load_environment(make_env("stage", ADDRESS_DIRECTORY_CANTONS=value))
+                self.assertEqual(config.address_directory_cantons, expected)
+
+    def test_every_one_of_the_26_cantons_is_accepted(self):
+        value = ",".join(sorted(SWISS_CANTONS))
+        self.assertEqual(len(SWISS_CANTONS), 26)
+        self.assertEqual(
+            load_environment(make_env(ADDRESS_DIRECTORY_CANTONS=value)).address_directory_cantons,
+            tuple(sorted(SWISS_CANTONS)),
+        )
+
+    def test_an_invalid_value_refuses_the_start_without_repeating_it(self):
+        for value in ("XX", "BE,", "Bern", "BE;ZH", "BE ZH", "FL", "CH"):
+            with self.subTest(value=value):
+                with self.assertRaisesMessage(ImproperlyConfigured, "ADDRESS_DIRECTORY_CANTONS") as raised:
+                    load_environment(make_env(ADDRESS_DIRECTORY_CANTONS=value))
+                self.assertNotIn(value, str(raised.exception).replace("e.g. BE", ""))
 
 
 class MovedToAdministrationTests(SimpleTestCase):

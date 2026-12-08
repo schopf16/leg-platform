@@ -212,6 +212,20 @@ def _buildings_of(query, values):
     return {"egid": egids[0] if len(egids) == 1 else None, "buildings": len(egids)}
 
 
+def _still_published(generation):
+    """Whether ``generation`` is still the published one. An import deletes the generation it replaced right after the
+    switch (D-075), so a lookup that read the old one just before finds nothing once; it must not warn about it."""
+    return Directory.objects.filter(pk=1, generation=generation).exists()
+
+
+def _outside(directory, values):
+    """Whether a filtered directory (``Directory.cantons``, D-075 amendment 2026-12-07) cannot know the address: its
+    postal code has no place in the loaded cantons. A postal code shared across a canton border counts as inside."""
+    return bool(directory.cantons) and not AddressPlace.objects.filter(
+        generation=directory.generation, postal_code=values["postal_code"],
+    ).exists()
+
+
 def _check(directory, query, values, home, approximate, fix, building=False):
     """The parts of the answer of mode "check": ``match`` and, for an address that is not in a current directory, the
     ``warning`` and the ``proposals`` with their ``reason``. An old directory may lack a new address: no notice then,
@@ -227,7 +241,12 @@ def _check(directory, query, values, home, approximate, fix, building=False):
     answer = {"match": match}
     if match and building:
         answer.update(_buildings_of(query, values))
-    if not match and not directory.is_stale:
+    # A generation replaced (and deleted) after it was read answers nothing: no notice then (D-075).
+    # Outside the loaded cantons the directory cannot know the address: no notice either.
+    if (
+        not match and not directory.is_stale and _still_published(directory.generation)
+        and not _outside(directory, values)
+    ):
         if fix:
             answer["reason"], answer["proposals"] = fixes(directory.generation, query, values, home, approximate)
         answer["warning"] = _(

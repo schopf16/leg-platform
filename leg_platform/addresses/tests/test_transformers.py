@@ -1008,6 +1008,16 @@ class StoreTests(TestCase):
         self.assertEqual(transformers.station_of(1001), {"name": "Ittigen_TRA12", "match": "exact"})
         self.assertIsNone(transformers.station_of(9999))
 
+    def test_a_generation_replaced_while_it_was_read_does_not_count_as_no_station(self):
+        # An import deletes the generation it replaced right after the switch (D-075): the lookup reads the published
+        # generation once more instead of answering "no station" (which would remove a derived circuit).
+        self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
+        published = transformers.published_generation()
+        with patch.object(transformers, "published_generation", side_effect=[uuid.uuid4(), published]):
+            self.assertEqual(transformers.station_of(1001), {"name": "Ittigen_TRA12", "match": "exact"})
+        with patch.object(transformers, "published_generation", side_effect=[uuid.uuid4(), None]):
+            self.assertIsNone(transformers.station_of(1001))
+
     def test_a_building_moved_to_another_municipality_keeps_one_row(self):
         self.store([(1001, "Ittigen", "Ittigen_TRA12", "exact")], ("Ittigen",))
         self.store([(1001, "Bolligen", "Bolligen_TRA4", "exact")], ("Bolligen",))

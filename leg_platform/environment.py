@@ -149,6 +149,8 @@ class EnvironmentConfig:
     address_directory_file: str = ""
     # The import in the web process starts by itself when due (D-090); False: only the worker or the button.
     address_import_automatic: bool = True
+    # The cantons whose addresses the import keeps (D-075 amendment 2026-12-07), sorted; () = all of Switzerland.
+    address_directory_cantons: tuple[str, ...] = ()
     # Folder of the application log files (D-092); "" = no file logging (standard error only, e.g. journald).
     log_directory: str = ""
     # The one server that collects the Swisseldex Datahub messages (D-139); never with APP_ENV=local.
@@ -688,6 +690,29 @@ def parse_log_directory(env: Mapping[str, str], app_env: str) -> str:
     return value
 
 
+# The 26 cantons as two-letter codes, the values of the column COM_CANTON of the official address file (D-049).
+SWISS_CANTONS = frozenset({
+    "AG", "AI", "AR", "BE", "BL", "BS", "FR", "GE", "GL", "GR", "JU", "LU", "NE",
+    "NW", "OW", "SG", "SH", "SO", "SZ", "TG", "TI", "UR", "VD", "VS", "ZG", "ZH",
+})
+
+
+def parse_address_directory_cantons(env: Mapping[str, str]) -> tuple[str, ...]:
+    """ADDRESS_DIRECTORY_CANTONS (default: all of Switzerland): a comma list of canton codes, e.g. "BE" (D-075 amendment
+    2026-12-07). The import keeps only the addresses of these cantons (stage saves disk; production leaves it unset).
+    An operational value like DATAHUB_COLLECTION_ALLOWED (D-070): stage and production may differ."""
+    value = _get(env, "ADDRESS_DIRECTORY_CANTONS")
+    if not value:
+        return ()
+    codes = [part.strip().upper() for part in value.split(",")]
+    if any(code not in SWISS_CANTONS for code in codes):
+        # The value is not repeated (a malformed line could carry a secret into it).
+        raise ImproperlyConfigured(
+            "ADDRESS_DIRECTORY_CANTONS must be a comma-separated list of two-letter Swiss canton codes, e.g. BE."
+        )
+    return tuple(sorted(set(codes)))
+
+
 def parse_datahub_collection_allowed(env: Mapping[str, str], app_env: str) -> bool:
     """DATAHUB_COLLECTION_ALLOWED (default False): only the one server that collects sets it (D-139).
 
@@ -741,6 +766,7 @@ def load_environment(env: Mapping[str, str]) -> EnvironmentConfig:
         security_log_long_retention_days=security_log_retention[1],
         address_directory_file=parse_address_directory_file(env, app_env),
         address_import_automatic=_parse_bool(env, "ADDRESS_IMPORT_AUTOMATIC", True),
+        address_directory_cantons=parse_address_directory_cantons(env),
         log_directory=parse_log_directory(env, app_env),
         datahub_collection_allowed=parse_datahub_collection_allowed(env, app_env),
         email_smtp=email_smtp,

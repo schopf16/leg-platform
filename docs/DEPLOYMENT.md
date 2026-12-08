@@ -308,7 +308,7 @@ Nothing to create by hand; no separate database or account.
 * Own SQLite file `/var/lib/leg-platform/address-directory.sqlite3` (`ADDRESS_DIRECTORY_FILE` can name another absolute path outside the repository).
 * systemd creates `/var/lib/leg-platform` (`StateDirectory=leg-platform`, section 8 and the wrapper of 6.1). Do **not** `mkdir` or `chown` it.
 * `leg-setup.service` (8.0) creates the file (mode 0600) and its tables at the first start.
-* The plant register (D-117) uses the same folder. Its ZIP (at most 64 MiB) and the extracted file (at most 128 MiB) are temporary files next to the directory file (not `/tmp`), removed when the import ends. The daily run downloads only with at least 4 GiB free on this disk (10.2); otherwise the plant import is refused. The plant tables add about 30 to 40 MB per generation (estimate, **UNVERIFIED**).
+* The plant register (D-117) uses the same folder. Its ZIP (at most 64 MiB) and the extracted file (at most 128 MiB) are temporary files next to the directory file (not `/tmp`), removed when the import ends. The daily run downloads only with at least 3 GiB free on this disk (10.2); otherwise the plant import is refused. The plant tables add about 30 to 40 MB per generation (estimate, **UNVERIFIED**).
 * Public data, **not part of any backup** (12.1). After a restore the daily run (8.3) imports it after the configured time (default 03:00; an empty directory is due every 24 hours), or an administrator presses the button. Until then: no address suggestions.
 
 ## 4. Application installation
@@ -390,6 +390,7 @@ The reader package is installed with `--no-deps` because it declares `opencv-pyt
 * `APP_ENV`: `production` or `stage` (O-2). `EMAIL_MODE=graph` or `EMAIL_MODE=smtp` (D-070, D-143; the owner's record names the mode; stage uses the same mode as production).
 * With `EMAIL_MODE=smtp`: `EMAIL_SMTP_HOST`, `EMAIL_SMTP_SECURITY` (`ssl` or `starttls`), `EMAIL_SMTP_PORT` (optional, default 465 or 587), `EMAIL_SMTP_USERNAME`, and the secret `EMAIL_SMTP_PASSWORD` (a dedicated portal mailbox with an app password, `docs/INSTALLATION.md`, "SMTP sender").
 * `DATAHUB_COLLECTION_ALLOWED=True` only on production (the one server that collects the Datahub messages, D-139); stage leaves it unset.
+* `ADDRESS_DIRECTORY_CANTONS=BE` only on stage (D-075 amendment 2026-12-07); production leaves it unset (all cantons). Comma list of the 26 two-letter canton codes; another value stops the start. A change imports the directory again (the same official file counts as not published).
 * `DB_NAME`=`DB_USER`=`leg_platform`, `DB_HOST=127.0.0.1`, `DB_PORT=3306`.
 * `DJANGO_SECURE_PROXY_SSL_HEADER=HTTP_X_FORWARDED_PROTO,https`: only because nginx sets `X-Forwarded-Proto https` on every forwarded request (section 7).
 * `AXES_IPWARE_PROXY_COUNT=1` with the header format of 7.4 (O-16). `0` groups all visitors under `127.0.0.1`.
@@ -444,7 +445,8 @@ sudo stat -c '%a %U:%G %n' /etc/leg-platform/app.env
 ```
 
 * Expected `600 root:root`.
-* Stage: `APP_ENV=stage`, every other line identical (D-070). Own database, `DJANGO_SECRET_KEY` and Graph configuration. Never reuse production values.
+* Stage: `APP_ENV=stage`, every other line identical (D-070), plus `append 'ADDRESS_DIRECTORY_CANTONS=BE' "$file"`: stage loads the addresses of canton Bern only (D-075 amendment 2026-12-07; production leaves it unset, all of Switzerland). Own database, `DJANGO_SECRET_KEY` and Graph configuration. Never reuse production values.
+  * Stage therefore no longer tests the size and the duration of the national address import: observe and measure the first full import on production (time, file size, free disk; 10.2) and report it.
 * **Existing instance with `EMAIL_SENDER_ADDRESS`, `CONTACT_EMAIL_ADDRESS` or `EMAIL_ALLOWED_RECIPIENTS` in its environment (D-116)** refuses to start. Before the update: set sender and contact address in the administration (chapter "Email"), then remove those lines from `/etc/leg-platform/app.env` (keep a copy outside the checkout). An instance on `EMAIL_MODE=allowlist` (D-070) sets `EMAIL_MODE=graph`. `INSTANCE_BASE_URL` stays in the environment.
   1. Before step 8 of 12.3, with web and mail stopped, count queued mail: `sudo leg-manage web shell -c "from leg_platform.accounts.models import MailJob; print(MailJob.objects.count())"`. It is sent at the first restart with `graph`.
   2. If not `0`, purge on stage (`MailJob.objects.all().delete()` the same way) unless the owner wants it sent. Record count and decision.
@@ -877,7 +879,7 @@ Outbound HTTPS to `login.microsoftonline.com` and `graph.microsoft.com` is neede
 * `[Unit]`: delete `Requires=leg-setup.service`; `After=` and `Wants=` stay as in 8.1 (the address import needs the network)
 * `Type=oneshot` (instead of `Type=notify`)
 * delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform`, `ExecReload=...`, `KillMode=mixed`, `TimeoutStopSec=40`, `Restart=always`, `RestartSec=5`
-* `StateDirectory=leg-platform` stays (the daily run writes the address directory file; at least 4 GiB free, 10.2)
+* `StateDirectory=leg-platform` stays (the daily run writes the address directory file; at least 3 GiB free, 10.2)
 * `TimeoutStartSec=2h` (a longer run is stopped)
 * `ExecStart=/opt/leg-platform/venv/bin/python manage.py run_scheduled_tasks` (one line)
 * delete the whole `[Install]` section (the timer starts the unit)
@@ -918,7 +920,7 @@ Check with `systemd-analyze calendar '*:0/15'`.
 * `[Unit]`: `Wants=network-online.target mariadb.service leg-setup.service` (instead of the `Wants=` of 8.1); delete `Requires=leg-setup.service`; `After=` stays as in 8.1
 * `Type=simple` (instead of `Type=notify`)
 * delete: `NotifyAccess=main`, `RuntimeDirectory=leg-platform`, `ExecReload=...`, `KillMode=mixed`
-* `StateDirectory=leg-platform` stays (at least 4 GiB free there, as in 8.1 before D-133). Outbound HTTPS to `data.geo.admin.ch` (address directory, PV plants), `qgisserver-extern.bkw.ch` (map tiles of the transformer scan) and `api3.geo.admin.ch` (municipality boundaries of the transformer scan, D-118)
+* `StateDirectory=leg-platform` stays (at least 3 GiB free there, as in 8.1 before D-133). Outbound HTTPS to `data.geo.admin.ch` (address directory, PV plants), `qgisserver-extern.bkw.ch` (map tiles of the transformer scan) and `api3.geo.admin.ch` (municipality boundaries of the transformer scan, D-118)
 * `ExecStart=/opt/leg-platform/venv/bin/python manage.py process_import_queue --loop` (one line)
 * `TimeoutStopSec=60` (instead of deleting it: time to record an interrupted job)
 * `Restart=always`, `RestartSec=10` (instead of `RestartSec=5`)
@@ -936,10 +938,10 @@ Import runtime rules:
 
 * The archive (at most 256 MiB) is an unnamed temporary file in the folder of the directory file (`/var/lib/leg-platform`, disk-backed), not in `/tmp` (`PrivateTmp=yes`, can be memory-backed).
 * SQLite temporary files also go to that folder: the application sets `SQLITE_TMPDIR` there unless the unit sets it (https://www.sqlite.org/tempfiles.html, section 5).
-* Before the download the importer checks the free space of **that one disk** against 4 GiB (`MIN_FREE_DISK_BYTES`) and refuses with a log line (`df /var/lib/leg-platform`). `/tmp` is not checked.
+* Before the download the importer checks the free space of **that one disk** against 3 GiB (`MIN_FREE_DISK_BYTES`) and refuses with a log line (`df /var/lib/leg-platform`). `/tmp` is not checked.
 * Outbound HTTPS to `data.geo.admin.ch`, `qgisserver-extern.bkw.ch` and `api3.geo.admin.ch` must work directly (proxy variables and `.netrc` are ignored).
 
-**Stop and failure (D-133).** A stop is safe (above): the lease on the directory is released at once and the unpublished rows of the stopped job stay in the file (invisible). Each stopped run leaves one unpublished generation (about 1.7 GB for the addresses). They are removed only by the next import that publishes a new generation; an import that finds the file already published (same official file) returns early and removes nothing, so repeated stops can accumulate generations, and the file does not shrink. If the free space of `/var/lib/leg-platform` falls below the 4 GiB check (10.2), every import is refused until the operator acts: check `df /var/lib/leg-platform` and report to the owner; never delete rows by hand (the owner may decide to install a prebuilt file, 10.3). Prefer stopping the import worker while no import runs (below). A hard-killed worker (out-of-memory kill, power loss, or `SIGKILL` after `TimeoutStopSec`) leaves the state `running`, but its heartbeat stops: the next claim takes the job over after about 90 seconds (`HEARTBEAT_STALE_AFTER`), stores "stopped responding or was restarted" and frees the lease the killed address import left. That job is not queued again by itself. Only a hard kill can keep the lease (`importer.IMPORT_LEASE`, 6 hours): until the takeover frees it, or for the full 6 hours for `manage.py import_address_directory`, which does not use the claim, an address import is refused with "Another import is running.". Then wait; never reset the lease by hand. In `manage.py import_address_directory` a second Ctrl-C can interrupt the release itself; the lease then also lasts up to 6 hours, as before (wait; never reset it by hand).
+**Stop and failure (D-133).** A stop is safe (above): the lease on the directory is released at once and the unpublished rows of the stopped job stay in the file (invisible). A stopped run leaves one unpublished generation (about 1.7 GB for the addresses); the next import that loads deletes it before it loads, so they do not accumulate (at most two generations, D-075). A stop during the clean-up after a successful switch leaves the generation published before until the next import that loads (still within the two). If the free space of `/var/lib/leg-platform` falls below the 3 GiB check (10.2), every import is refused until the operator acts: check `df /var/lib/leg-platform` and report to the owner; never delete rows by hand (the owner may decide to install a prebuilt file, 10.3). Prefer stopping the import worker while no import runs (below). A hard-killed worker (out-of-memory kill, power loss, or `SIGKILL` after `TimeoutStopSec`) leaves the state `running`, but its heartbeat stops: the next claim takes the job over after about 90 seconds (`HEARTBEAT_STALE_AFTER`), stores "stopped responding or was restarted" and frees the lease the killed address import left. That job is not queued again by itself. Only a hard kill can keep the lease (`importer.IMPORT_LEASE`, 6 hours): until the takeover frees it, or for the full 6 hours for `manage.py import_address_directory`, which does not use the claim, an address import is refused with "Another import is running.". Then wait; never reset the lease by hand. In `manage.py import_address_directory` a second Ctrl-C can interrupt the release itself; the lease then also lasts up to 6 hours, as before (wait; never reset it by hand).
 
 * The page "Data imports" says "The import service is not running" while imports wait and the worker has not looked at the queue for a minute (`ImportRequest.worker_seen_at`). Start the service (8.4); until then the next tick of the scheduled tasks works the queue off.
 * Press the button again for a job that was taken over. Never reset the state by hand (`docs/INSTALLATION.md`).
@@ -1057,8 +1059,8 @@ The importer (`leg_platform/addresses/importer.py`; run by the import worker (8.
 
 **Disk and duration are UNVERIFIED on a server.**
 
-* The file is about 1.7 GB per generation for 3.3 million addresses. The importer keeps the published and the previous generation, up to three while importing (about 5.1 GB), plus one unpublished generation per stopped run until an import publishes a new generation (8.4, "Stop and failure"); the file does not shrink. Reserve 10 GB for `/var/lib/leg-platform` (two generations plus the 4 GiB an import needs free, with margin); nothing large goes to `/tmp`.
-* Less than 4 GiB free on the disk of `/var/lib/leg-platform`: the import is refused (job `failed`, reason on the page, nothing written). The database must never run out of space because of the directory (12.4).
+* The file is about 1.7 GB per generation for 3.3 million addresses. At most two generations exist (D-075): the published one and the one being loaded (about 3.4 GB); the old one is deleted after the switch, leftovers of stopped runs before the next load (8.4, "Stop and failure"). Deleting rows does not shrink the file: it settles at about two generations and the next import reuses the freed pages. The weekly housekeeping `VACUUM` (12.5, D-119) shrinks it; after a `VACUUM`, an installed prebuilt file (10.3) or on the first import the next import grows it by a whole generation. During loading the import stops below 1 GiB free (same failure text, its own rows are deleted, the published directory stays). With `ADDRESS_DIRECTORY_CANTONS=BE` (stage) a generation is far smaller: canton Bern is about 15 % of the addresses, about 0.26 GB per generation (estimate from the local file, **UNVERIFIED**); the 3 GiB free-space check stays the same (it is not lowered for a filter). Reserve 8 GB for `/var/lib/leg-platform` (two generations plus the 3 GiB an import needs free, with margin); nothing large goes to `/tmp`.
+* Less than 3 GiB free on the disk of `/var/lib/leg-platform`: the import is refused (job `failed`, reason on the page, nothing written). The database must never run out of space because of the directory (12.4).
 * Measure `du -sh /var/lib/leg-platform` and the import duration after the first and second import and report (F-4).
 * The plant download is temporary (3.5).
 
@@ -1441,7 +1443,7 @@ No secret values. Contents:
 * **F-1 (needs decision and security review): single reverse proxy and the client IP.** nginx with the usual `proxy_add_x_forwarded_for` gives a one-entry chain: **no** client address for count 1 (login refused), `127.0.0.1` for count 0. 7.4 sets a two-entry chain; V40 proves it. A native single-proxy mode in the application would be simpler; changing security code needs a review (D-019).
 * **F-2 (UNVERIFIED):** whether a chunked body reaches Gunicorn with a `Content-Length` behind nginx (V32).
 * **F-3 (owner accepts or not):** newest compatible PyPI releases without hash pinning (D-015).
-* **F-4 (risk):** the address directory file keeps its peak size (up to three generations while importing; about 1.7 GB per generation for 3.3 million addresses, 5.1 GB at the peak at the first and second import.
+* **F-4 (risk):** the address directory file keeps its peak size until the next housekeeping `VACUUM`: two generations (about 1.7 GB each for 3.3 million addresses, 3.4 GB), reached at the second import and again at the first import after a `VACUUM`. Reserve 8 GB for `/var/lib/leg-platform` (10.2).
 * **F-5 (residual):** the nginx error log can contain token request lines, not redacted (V43).
 * **F-6:** a killed import worker leaves its job `running` until the heartbeat is 90 seconds old (a run of the scheduled tasks writes one too; only a process without heartbeat keeps the 6-hour lease, N-3). The page then says "Interrupted" with the reason; the button starts a new one (8.4).
 * **F-7:** MariaDB transport encryption is not applicable on loopback; owner confirms (O-23).

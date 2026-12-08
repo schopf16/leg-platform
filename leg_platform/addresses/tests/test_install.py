@@ -19,7 +19,7 @@ from unittest import mock, skipUnless
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import OperationalError, connections
-from django.test import TransactionTestCase, tag
+from django.test import TransactionTestCase, override_settings, tag
 from django.utils import timezone
 
 from leg_platform.addresses import importer, install, jobs, storage
@@ -241,6 +241,30 @@ class InstallTests(TransactionTestCase):
 
         self.assertTargetIsTheOldFile()
         self.assertFalse(self.upload.exists())
+
+    def test_a_file_built_with_another_canton_filter_is_refused_and_the_old_file_comes_back(self):
+        # D-075 amendment 2026-12-07: the next import would replace it at once.
+        self.build_old_target()
+        self.build_upload()
+        with override_settings(ADDRESS_DIRECTORY_CANTONS=("BE",)):
+            with self.assertRaisesMessage(install.InstallError, "another canton filter"):
+                self.run_install()
+        self.assertTargetIsTheOldFile()
+
+    def test_a_lease_the_uploaded_file_carries_is_cleared(self):
+        # The lease of the machine that built the file would refuse every import here for up to six hours.
+        self.build_old_target()
+        self.build_upload()
+        with directory_file(self.upload):
+            Directory.objects.filter(pk=1).update(
+                import_token=uuid.uuid4(), import_lease_until=timezone.now() + importer.IMPORT_LEASE,
+            )
+        directory = self.run_install()
+        self.assertEqual((directory.import_token, directory.import_lease_until), (None, None))
+        with directory_file(self.target):
+            self.assertEqual(
+                Directory.objects.filter(pk=1).values_list("import_token", "import_lease_until").get(), (None, None),
+            )
 
     def test_a_file_built_by_another_version_is_refused(self):
         self.build_old_target()

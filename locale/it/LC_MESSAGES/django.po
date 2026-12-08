@@ -666,11 +666,11 @@ msgid "The free disk space could not be checked."
 msgstr "Non è stato possibile verificare lo spazio libero su disco."
 
 msgid ""
-"There is not enough free disk space for the import (at least 4 GB are "
+"There is not enough free disk space for the import (at least 3 GB are "
 "needed)."
 msgstr ""
 "Lo spazio libero su disco non è sufficiente per l'importazione (sono "
-"necessari almeno 4 GB)."
+"necessari almeno 3 GB)."
 
 msgid ""
 "The official file is older than the directory in use. Nothing was changed."
