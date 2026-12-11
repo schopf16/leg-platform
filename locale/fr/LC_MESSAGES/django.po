@@ -3683,10 +3683,10 @@ msgid "person assignments"
 msgstr "affectations de personnes"
 
 msgid "LEG assignment"
-msgstr "affectation à une CEL"
+msgstr "adhésion à une CEL"
 
 msgid "LEG assignments"
-msgstr "affectations à une CEL"
+msgstr "adhésions à une CEL"
 
 msgid "history entry"
 msgstr "entrée de l’historique"
@@ -3838,11 +3838,11 @@ msgstr "Affectation de personne supprimée"
 msgid "LEG assigned"
 msgstr "CEL affectée"
 
-msgid "LEG assignment ended"
-msgstr "Affectation à une CEL terminée"
+msgid "LEG membership ended"
+msgstr "Adhésion à une CEL terminée"
 
-msgid "LEG assignment deleted"
-msgstr "Affectation à une CEL supprimée"
+msgid "LEG membership deleted"
+msgstr "Adhésion à une CEL supprimée"
 
 msgid "Sender address changed"
 msgstr "Adresse de l’expéditeur modifiée"
@@ -10610,3 +10610,151 @@ msgstr "Aucune CEL n’a de points de mesure dans ce circuit de transformateur."
 
 msgid "Metering points of the LEG in this transformer circuit and in total."
 msgstr "Points de mesure de la CEL dans ce circuit de transformateur et au total."
+
+# LEG membership end and LEG end (D-144)
+msgid "End of the LEG membership taken back"
+msgstr "Fin de l’adhésion à la CEL annulée"
+
+msgid "Change of LEG taken back"
+msgstr "Changement de CEL annulé"
+
+msgid "LEG end set"
+msgstr "Fin de la CEL fixée"
+
+msgid "End of the LEG taken back"
+msgstr "Fin de la CEL annulée"
+
+msgid "last day"
+msgstr "dernier jour"
+
+msgid "Last day"
+msgstr "Dernier jour"
+
+msgid "Last day %(date)s"
+msgstr "Dernier jour %(date)s"
+
+msgid "Last day in the LEG"
+msgstr "Dernier jour dans la CEL"
+
+msgid "Last day of the LEG"
+msgstr "Dernier jour de la CEL"
+
+msgid "Up to and including this day the metering point belongs to the LEG and is billed in it. Afterwards it can be assigned to another LEG."
+msgstr "Jusqu’à ce jour inclus, le point de mesure appartient à la CEL et y est facturé. Ensuite, il peut être affecté à une autre CEL."
+
+msgid "A change to another LEG is planned. Take back the change first."
+msgstr "Un changement vers une autre CEL est prévu. Annulez d’abord le changement."
+
+msgid "The LEG has a last day. No metering point can belong to it beyond that day."
+msgstr "La CEL a un dernier jour. Aucun point de mesure ne peut lui appartenir au-delà de ce jour."
+
+msgid "The end can only be taken back before the last day."
+msgstr "La fin ne peut être annulée qu’avant le dernier jour."
+
+msgid "The date must be after the last day in the current LEG."
+msgstr "La date doit être postérieure au dernier jour dans la CEL actuelle."
+
+msgid "planned"
+msgstr "prévu"
+
+msgid "Valid until"
+msgstr "Valable jusqu’au"
+
+msgid "no end"
+msgstr "sans fin"
+
+msgid "From %(date)s"
+msgstr "Dès le %(date)s"
+
+msgid "since %(date)s"
+msgstr "depuis le %(date)s"
+
+msgid "The new LEG starts after the last day in %(leg)s (%(date)s)."
+msgstr "La nouvelle CEL commence après le dernier jour dans %(leg)s (%(date)s)."
+
+msgid "Metering point %(number)s (%(direction)s). The membership in %(leg)s ends on %(date)s."
+msgstr "Point de mesure %(number)s (%(direction)s). L’adhésion à %(leg)s se termine le %(date)s."
+
+msgid "Remove from LEG"
+msgstr "Retirer de la CEL"
+
+msgid "Metering point %(number)s (%(direction)s). The membership in %(leg)s ends."
+msgstr "Point de mesure %(number)s (%(direction)s). L’adhésion à %(leg)s se termine."
+
+msgid "This is recorded in the history."
+msgstr "Cela est consigné dans l’historique."
+
+msgid "Take back the end"
+msgstr "Annuler la fin"
+
+msgid "Metering point %(number)s (%(direction)s). The membership in %(leg)s no longer ends on %(date)s."
+msgstr "Point de mesure %(number)s (%(direction)s). L’adhésion à %(leg)s ne se termine plus le %(date)s."
+
+msgid "Take back the change"
+msgstr "Annuler le changement"
+
+msgid "Metering point %(number)s (%(direction)s). The change to %(leg)s from %(date)s is taken back."
+msgstr "Point de mesure %(number)s (%(direction)s). Le changement vers %(leg)s dès le %(date)s est annulé."
+
+msgid "in %(leg)s until %(date)s"
+msgstr "dans %(leg)s jusqu’au %(date)s"
+
+msgid "Status / member"
+msgstr "Statut / membre"
+
+msgid "This LEG already has a last day."
+msgstr "Cette CEL a déjà un dernier jour."
+
+msgid "A metering point joins this LEG only after this day. Take back that membership first."
+msgstr "Un point de mesure ne rejoint cette CEL qu’après ce jour. Annulez d’abord cette adhésion."
+
+msgid "Without this tick the LEG cannot be ended."
+msgstr "Sans cette coche, la CEL ne peut pas être terminée."
+
+msgid "After the last day it can be archived."
+msgstr "Après le dernier jour, elle peut être archivée."
+
+msgid "The metering points of this LEG have changed. Check the list and try again."
+msgstr "Les points de mesure de cette CEL ont changé. Vérifiez la liste et réessayez."
+
+msgid "A LEG can be archived only after its last day."
+msgstr "Une CEL ne peut être archivée qu’après son dernier jour."
+
+msgid "End LEG"
+msgstr "Terminer la CEL"
+
+msgid "%(name)s ends. Up to and including this day its metering points are billed in it."
+msgstr "%(name)s se termine. Jusqu’à ce jour inclus, ses points de mesure y sont facturés."
+
+msgid "%(name)s no longer ends on %(date)s."
+msgstr "%(name)s ne se termine plus le %(date)s."
+
+msgid "The metering points whose membership ended with the LEG stay ended."
+msgstr "Les points de mesure dont l’adhésion a pris fin avec la CEL restent terminés."
+
+msgid "Still %(count)d metering point in this LEG"
+msgid_plural "Still %(count)d metering points in this LEG"
+msgstr[0] "Encore %(count)d point de mesure dans cette CEL"
+msgstr[1] "Encore %(count)d points de mesure dans cette CEL"
+msgstr[2] "Encore %(count)d points de mesure dans cette CEL"
+
+msgid "End the memberships that run past this day on the same day"
+msgstr "Terminer le même jour les adhésions qui vont au-delà de ce jour"
+
+msgid "%(label)s from %(date)s"
+msgstr "%(label)s dès le %(date)s"
+
+msgid "%(label)s as of %(date)s"
+msgstr "%(label)s au %(date)s"
+
+msgid "The date must be after the start of the current membership."
+msgstr "La date doit être postérieure au début de l’adhésion actuelle."
+
+msgid "The last day must not be before the start of the membership."
+msgstr "Le dernier jour ne doit pas précéder le début de l’adhésion."
+
+msgid "This membership has already ended."
+msgstr "Cette adhésion est déjà terminée."
+
+msgid "This change can no longer be taken back."
+msgstr "Ce changement ne peut plus être annulé."

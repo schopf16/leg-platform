@@ -1,0 +1,19 @@
+{% extends "management/dialog_form.html" %}
+{% load i18n metering_points %}{% comment %}
+The dialog "End LEG" (D-144): the last day, then the box of the metering points still in the LEG (in force or
+planned) with the tick that ends their membership on the same day, and the hint. Without metering points there is no
+box. The listed points travel as the hidden value ``members``; the server compares them under the locks.
+{% endcomment %}
+{% block dialog_after_fields %}
+  {% if members %}
+    <div class="mgmt-mask">
+      <b>{{ box_title }}</b>
+      <label><input type="checkbox" name="end_members" value="1"{% if checked %} checked{% endif %}> {{ box_label }}</label>
+      <ul class="mgmt-plain-list">
+        {% for item in members %}<li><span class="tnum">{% if item.point.number %}{{ item.point.number|metering_point }}{% else %}–{% endif %}</span> ({{ item.text }})</li>{% endfor %}
+      </ul>
+    </div>
+    {% if form.end_members.errors %}<div class="mgmt-field-error">{{ form.end_members.errors.0 }}</div>{% endif %}
+  {% endif %}
+  <div class="mgmt-hint mgmt-dialog-hint">{% if members %}{% translate "Without this tick the LEG cannot be ended." %} {% endif %}{% translate "After the last day it can be archived." %}</div>
+{% endblock %}

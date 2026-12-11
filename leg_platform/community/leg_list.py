@@ -112,13 +112,16 @@ _STATUS_ORDER = {
 @dataclass
 class Member:
     """A metering point of the LEG on the detail page. ``action``: ``ACTION_OWN``, ``ACTION_RECOMMEND`` (with
-    ``other_leg``), ``ACTION_NONE``, or None if its circuit is unknown."""
+    ``other_leg``), ``ACTION_NONE``, or None if its circuit is unknown. ``since`` / ``until``: the period of the
+    membership in force (``until`` None: no end; D-144)."""
 
     point: MeteringPoint
     status: str
     circuit: str
     action: str | None = None
     other_leg: Leg | None = None
+    since: object = None
+    until: object = None
 
 
 def members_of(leg, today=None):
@@ -130,6 +133,16 @@ def members_of(leg, today=None):
         .select_related("location", "location__transformer_circuit")
         .order_by("number", "pk")
     )
+
+
+def member_periods(leg, today=None):
+    """``{metering point id: (valid_from, valid_to)}`` of the memberships of the LEG in force on the day."""
+    today = today or timezone.localdate()
+    return {
+        point_id: (valid_from, valid_to)
+        for point_id, valid_from, valid_to in LegAssignment.objects.in_force(today).filter(leg=leg)
+        .values_list("metering_point_id", "valid_from", "valid_to")
+    }
 
 
 def dedicated_legs(exclude_leg, threshold_percent=None, today=None):
@@ -150,12 +163,15 @@ def members(leg, summary, threshold_percent=None, today=None):
     without a known circuit gets no state."""
     today = today or timezone.localdate()
     points = members_of(leg, today)
+    periods = member_periods(leg, today)
     rows = []
     for point in points:
         circuit = point.location.transformer_circuit if point.location_id else None
+        since, until = periods.get(point.pk, (None, None))
         rows.append(
             Member(
                 point=point, status=point.status(today), circuit=circuit.grid_number if circuit else "",
+                since=since, until=until,
             )
         )
     if summary.tier == legs.DiscountTier.OPTIMISED:

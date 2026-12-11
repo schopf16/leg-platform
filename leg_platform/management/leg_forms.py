@@ -1,4 +1,4 @@
-"""Forms of the LEG pages (D-080): create, edit quota, edit master data."""
+"""Forms of the LEG pages (D-080): create, edit quota, edit master data, assign a metering point, end (D-144)."""
 
 from decimal import Decimal
 
@@ -12,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from leg_platform.community import grid_operator, leg_services, numbers
 from leg_platform.community.models import Direction, LegAssignment, MeteringPoint
 from leg_platform.management.form_fields import DecimalInputField, ManagementForm, date_field, remark_field
+from leg_platform.management.metering_point_forms import not_in_past
 
 CONTROL = {"class": "form-control", "autocomplete": "off"}
 
@@ -109,10 +110,11 @@ class MasterDataForm(NameMixin, ManagementForm):
 
 
 class LegPointForm(ManagementForm):
-    """"Assign metering point" on the page of a LEG (D-095): one drop-down of the metering points that have no LEG (also
-    none planned) and the day it is valid from. A metering point of another LEG is moved with "Change LEG", which
-    knows the related points. The choices are built from the database for every request; the service checks again
-    under the locks."""
+    """"Assign metering point" on the page of a LEG (D-095): one drop-down of the metering points that have no LEG
+    membership without an end (none in force, none planned) and the day it is valid from. A point whose membership has
+    a last day is offered with that day; the new LEG starts after it (D-144). A metering point of another LEG is moved
+    with "Change LEG", which knows the related points. The choices are built from the database for every request; the
+    service checks again under the locks."""
 
     metering_point = forms.ChoiceField(label=_("Metering point"), widget=forms.Select(attrs={"class": "form-select tnum"}))
     valid_from = date_field(_("Valid from"), initial="today")
@@ -123,20 +125,66 @@ class LegPointForm(ManagementForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         today = timezone.localdate()
-        has_leg = LegAssignment.objects.not_ended(today).filter(metering_point=OuterRef("pk"))
+        has_leg = LegAssignment.objects.not_ended(today).filter(metering_point=OuterRef("pk"), valid_to__isnull=True)
         points = (
             MeteringPoint.objects.filter(is_archived=False).exclude(Exists(has_leg))
             .select_related("location").order_by("number", "pk")
         )
         self.points = {str(point.pk): point for point in points}
+        ending = {}
+        for assignment in (
+            LegAssignment.objects.not_ended(today).filter(metering_point_id__in=[point.pk for point in points])
+            .select_related("leg").order_by("valid_from")
+        ):
+            ending[assignment.metering_point_id] = assignment
         choices = []
         for key, point in self.points.items():
             parts = [numbers.format_metering_point_number(point.number) or "–", str(Direction(point.direction).label)]
             # The same words as in the location dialog: a point without a location says so (UX-011).
             parts.append(str(point.location) if point.location_id else gettext("no location"))
+            if point.pk in ending:
+                # A membership with a last day: the new LEG starts after it (D-144).
+                last = ending[point.pk]
+                parts.append(gettext("in %(leg)s until %(date)s") % {
+                    "leg": last.leg.name, "date": last.valid_to.strftime("%d.%m.%Y"),
+                })
             choices.append((key, " · ".join(parts)))
         self.fields["metering_point"].choices = [("", gettext("No metering point chosen yet")), *choices]
         self.empty = not self.points
 
     def clean_metering_point(self):
         return self.points[self.cleaned_data["metering_point"]]
+
+    def clean_valid_from(self):
+        # No past dates (owner 2026-12-11); the service checks again.
+        return not_in_past(self.cleaned_data["valid_from"])
+
+
+class LegEndForm(ManagementForm):
+    """"End LEG" (D-144): the last day of the LEG and the box that ends the memberships running past it on the same
+    day. The metering points the dialog listed travel as the hidden value ``members`` (not a field: it is rendered
+    from the database every time); the service compares them under the locks."""
+
+    valid_to = date_field(_("Last day of the LEG"), initial="today")
+    end_members = forms.BooleanField(required=False)
+    layout = [("single", ["valid_to"])]
+    optional = ()
+
+    def clean_valid_to(self):
+        # No past dates (owner 2026-12-08); the service checks again.
+        return not_in_past(self.cleaned_data["valid_to"])
+
+
+def parse_ids(text, limit=20000):
+    """The ids of a hidden comma list, or None for anything else than ASCII digits (never trusted as such: the
+    service compares them with the database)."""
+    if len(text) > limit * 13:
+        return None
+    ids = []
+    for part in text.split(","):
+        if not part:
+            continue
+        if not (part.isascii() and part.isdigit() and len(part) <= 12):
+            return None
+        ids.append(int(part))
+    return ids

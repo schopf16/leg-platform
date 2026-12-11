@@ -166,7 +166,7 @@ class LegPageTests(TestCase):
             "Problem: kein Produzent in der LEG", "Produktionsquote", "8.2 %", TODAY.strftime("%d.%m.%Y"), "Unter 10 %",
             "Die Quote kommt aus dem Netzbetreiber Beispiel-LEG-Portal. Mindestens 5 % sind gesetzlich nötig.",
             "Stammdaten", "Keine",
-            "Zusammensetzung", "2 : 0", "Preisoptimiert", "TRA21361", "Messpunkte dieser LEG", "LEG archivieren",
+            "Zusammensetzung", "2 : 0", "Preisoptimiert", "TRA21361", "Messpunkte dieser LEG", "LEG beenden",
             "keine Person", "eigenes", "Grün: schon im eigenen LEG.", "Information: Rabattstufe",
         ):
             self.assertContains(page, text)
@@ -218,7 +218,8 @@ class LegPageTests(TestCase):
         self.assertContains(page, "mgmt-swap")
         self.assertContains(page, f'href="{reverse("management:locations_detail", args=[self.place_a.pk])}"')
         self.assertContains(page, "Bearbeiten")
-        self.assertContains(page, "LEG archivieren")
+        self.assertContains(page, "LEG beenden")
+        self.assertNotContains(page, "LEG archivieren")  # D-144: only after the last day
 
     def test_the_buttons_depend_on_the_history_and_the_archive_state(self):
         fresh = self.client.get(self.detail(self.neuland))
@@ -376,6 +377,14 @@ class LegPageTests(TestCase):
     def test_archive_and_restore_are_logged_and_only_a_post(self):
         post = self.url("archive", self.muster)
         client = self.client
+        # D-144: a LEG with members is archived only after its last day.
+        refused = client.post(post, {"next": self.detail(self.muster)}, follow=True)
+        self.assertContains(refused, "Eine LEG kann erst nach ihrem letzten Tag archiviert werden.")
+        self.muster.refresh_from_db()
+        self.assertFalse(self.muster.is_archived)
+        Leg.objects.filter(pk=self.muster.pk).update(valid_to=TODAY - timedelta(days=1))
+        self.muster.assignments.update(valid_to=TODAY - timedelta(days=1))
+        self.assertContains(client.get(self.detail(self.muster)), "LEG archivieren")
         done = client.post(post, {"next": self.detail(self.muster)})
         self.assertRedirects(done, self.detail(self.muster), fetch_redirect_response=False)
         self.muster.refresh_from_db()

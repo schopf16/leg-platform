@@ -324,6 +324,8 @@ class Leg(TimestampedModel):
     )
     quota_checked_on = models.DateField(_("checked on"), null=True, blank=True)
     remark = models.TextField(_("remark"), blank=True, validators=REMARK_VALIDATORS)
+    # The last day of the LEG (D-144): set only when every membership ends on or before it (``leg_services.end_leg``).
+    valid_to = models.DateField(_("last day"), null=True, blank=True)
     is_archived = models.BooleanField(_("archived"), default=False)
 
     class Meta:

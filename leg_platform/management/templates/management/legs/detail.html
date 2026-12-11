@@ -7,8 +7,8 @@ quota" and "Master data" have their button "Edit"; the card "Composition" has th
 (on a phone the hint is written out). The table "Metering points of this LEG" is read only: the columns can be
 sorted and resized, the icon "swap" of a row opens the shared dialog "Change LEG", the last column says whether the
 metering point already is in the own LEG of its transformer circuit, whether the move to another LEG is
-recommended or whether there is none. The one button at the top right is "Delete LEG" (red outline, only without a
-history) or "Archive LEG"; on a phone it stands at the end of the page.
+recommended or whether there is none; the status cell has a second line with the period of the membership (D-144).
+The one button at the top right is ``_leg_buttons.html`` (D-144); on a phone it stands at the end of the page.
 {% endcomment %}
 {% block title %}{{ page_title }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'management/css/management.css' %}">{% endblock %}
@@ -51,6 +51,7 @@ history) or "Archive LEG"; on a phone it stands at the end of the page.
         <div class="mgmt-card-head"><h2>{% translate "Master data" %}</h2>{% if can_change %}<a class="btn btn-secondary-action btn-xs" href="{% url 'management:legs_edit' leg.pk %}?next={{ current_url|urlencode:'' }}">{% translate "Edit" %}</a>{% endif %}</div>
         <dl class="mgmt-facts">
           <div class="mgmt-fact"><dt>{% translate "Name" %}</dt><dd>{{ leg.name }}</dd></div>
+          {% if last_day %}<div class="mgmt-fact"><dt>{% translate "Last day" %}</dt><dd class="tnum">{{ last_day }}</dd></div>{% endif %}
           <div class="mgmt-fact"><dt>{% translate "Remark" %}</dt><dd>{% if leg.remark %}{{ leg.remark|linebreaksbr }}{% else %}<span class="mgmt-muted">{% translate "None" %}</span>{% endif %}</dd></div>
         </dl>
       </section>
@@ -71,7 +72,7 @@ history) or "Archive LEG"; on a phone it stands at the end of the page.
   </div>
 
   <section class="mgmt-card mgmt-card-flush">
-      <div class="mgmt-card-head mgmt-card-pad"><h2>{% translate "Metering points of this LEG" %}</h2><span class="mgmt-card-buttons">{% if can_change %}<a class="btn btn-secondary-action btn-xs" href="{% url 'management:legs_metering_point_assign' leg.pk %}">{% translate "Assign metering point" %}</a>{% endif %}<span class="mgmt-count mgmt-desktop-only">{{ count_text }}</span></span></div>
+      <div class="mgmt-card-head mgmt-card-pad"><h2>{% translate "Metering points of this LEG" %}</h2><span class="mgmt-card-buttons">{% if can_assign %}<a class="btn btn-secondary-action btn-xs" href="{% url 'management:legs_metering_point_assign' leg.pk %}">{% translate "Assign metering point" %}</a>{% endif %}<span class="mgmt-count mgmt-desktop-only">{{ count_text }}</span></span></div>
       <div class="mgmt-list" data-list data-list-key="leg_metering_points" data-widths-url="{{ member_widths_url }}" data-csrf="{{ csrf_token }}" data-min-width="90">
         <div class="mgmt-table-view mgmt-members-view">
           <table class="mgmt-table mgmt-table-fixed mgmt-members">
@@ -98,7 +99,7 @@ history) or "Archive LEG"; on a phone it stands at the end of the page.
                   <td><div class="mgmt-nr-row">{% if point.number %}<span class="mgmt-nr">{{ point.number|metering_point }}</span>{% else %}<span class="mgmt-muted">–</span>{% endif %}{% include "management/_direction.html" with direction=point.direction %}</div></td>
                   <td>{% if row.address %}<span class="mgmt-cut-inline" title="{{ row.address }}">{{ row.address }}</span>{% if row.location_url %}{% translate "Go to the location" as location_label %}{% include "management/_goto.html" with url=row.location_url label=location_label %}{% endif %}{% else %}<span class="mgmt-muted">–</span>{% endif %}</td>
                   <td class="tnum">{% if member.circuit %}<span class="mgmt-cut-inline" title="{{ member.circuit }}">{{ member.circuit }}</span>{% if row.circuit_url %}{% translate "Go to the transformer circuit" as circuit_label %}{% include "management/_goto.html" with url=row.circuit_url label=circuit_label subject=member.circuit %}{% endif %}{% else %}<span class="mgmt-muted">–</span>{% endif %}</td>
-                  <td>{% include "management/_status.html" with tone=member.status|status_tone label=member.status|status_label %}</td>
+                  <td>{% include "management/_status.html" with tone=member.status|status_tone label=member.status|status_label %}{% if row.period %}<span class="mgmt-cell-sub tnum">{{ row.period }}</span>{% endif %}</td>
                   <td>{% if row.has_person %}{% if row.occupant %}<div class="mgmt-cut" title="{{ row.occupant }}">{{ row.occupant }}</div>{% else %}<span class="mgmt-muted">–</span>{% endif %}{% else %}{% translate "no person" as missing_person %}{% include "management/_missing.html" with text=missing_person %}{% endif %}</td>
                   <td class="mgmt-action-col">{% include "management/legs/_member_action.html" %}</td>
                   <td class="mgmt-link-col">{% translate "Go to the details of the metering point" as point_label %}{% include "management/_goto.html" with url=row.point_url label=point_label subject=point.number|metering_point_text %}</td>
@@ -118,7 +119,7 @@ history) or "Archive LEG"; on a phone it stands at the end of the page.
               <div class="mgmt-mp-nr">{% if point.number %}{{ point.number|metering_point }}{% else %}–{% endif %}{% include "management/_direction.html" with direction=point.direction %}{% translate "Go to the details of the metering point" as point_label %}{% include "management/_goto.html" with url=row.point_url label=point_label subject=point.number|metering_point_text %}</div>
               <div class="mgmt-mp-address">{% if row.address %}{{ row.address }}{% if row.location_url %}{% translate "Go to the location" as location_label %}{% include "management/_goto.html" with url=row.location_url label=location_label %}{% endif %}{% else %}–{% endif %}</div>
               <div class="mgmt-mp-person">{% if member.circuit %}{{ member.circuit }}{% if row.circuit_url %}{% translate "Go to the transformer circuit" as circuit_label %}{% include "management/_goto.html" with url=row.circuit_url label=circuit_label subject=member.circuit %}{% endif %}{% else %}–{% endif %} · {% if row.has_person %}{% if row.occupant %}{{ row.occupant }}{% else %}–{% endif %}{% else %}{% translate "no person" as missing_person %}{% include "management/_missing.html" with text=missing_person %}{% endif %}</div>
-              <div class="mgmt-mp-line">{% include "management/_status.html" with tone=member.status|status_tone label=member.status|status_label %}<span class="mgmt-mp-action">{% include "management/legs/_member_action.html" %}</span></div>
+              <div class="mgmt-mp-line">{% include "management/_status.html" with tone=member.status|status_tone label=member.status|status_label %}{% if row.period %} <span class="mgmt-note-inline tnum">{{ row.period }}</span>{% endif %}<span class="mgmt-mp-action">{% include "management/legs/_member_action.html" %}</span></div>
             </div>
             {% endwith %}
           {% empty %}
