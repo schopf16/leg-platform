@@ -90,10 +90,12 @@ class MeteringPointAdmin(PlainTableAdmin):
 
 
 class LegAdmin(PlainTableAdmin):
-    staff_list_display = ("name", "production_quota_percent", "quota_checked_on", "is_archived", "updated_at")
+    staff_list_display = ("name", "production_quota_percent", "quota_checked_on", "valid_to", "is_archived", "updated_at")
     list_filter = ("is_archived",)
     search_fields = ("name",)
-    staff_fields = ("name", "production_quota_percent", "quota_checked_on", "is_archived", "created_at", "updated_at")
+    staff_fields = (
+        "name", "production_quota_percent", "quota_checked_on", "valid_to", "is_archived", "created_at", "updated_at",
+    )
 
 
 class PersonAssignmentAdmin(PlainTableAdmin):

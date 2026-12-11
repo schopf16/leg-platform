@@ -4,7 +4,7 @@ A dialog whose form is laid out by ``form.layout``, a list of ``(row class, [fie
 are grids: ``street`` = street and house number, ``postal`` = postal code and town, ``single``).
 ``form.optional`` names the fields whose label says "(optional)". Blocks for a dialog with a notice:
 ``dialog_notice`` (above the fields) and ``dialog_after_fields``. Without a form (a question) only the
-lead and the buttons are shown.
+lead, ``dialog_hint`` (optional) and the buttons are shown.
 {% endcomment %}
 {% block dialog_fields %}
   {% if form %}
@@ -21,6 +21,8 @@ lead and the buttons are shown.
       {% endif %}
     {% endfor %}
     {% if form.hint %}<div class="mgmt-hint mgmt-dialog-hint">{{ form.hint }}</div>{% endif %}
+  {% elif dialog_hint %}
+    <div class="mgmt-hint mgmt-dialog-hint">{{ dialog_hint }}</div>
   {% endif %}
   {% block dialog_after_fields %}{% endblock %}
 {% endblock %}

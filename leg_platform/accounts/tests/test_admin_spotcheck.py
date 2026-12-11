@@ -100,7 +100,7 @@ class GroupRightsTests(TestCase):
                     "Portal-Einstellungen: ändern",
                     # The plain tables of the management data: view only (D-091).
                     "Verwaltungseinstellungen: ansehen",
-                    "LEG-Zuordnung: ansehen",
+                    "LEG-Mitgliedschaft: ansehen",
                     "LEG: ansehen",
                     "Messpunkt: ansehen",
                     "Person: ansehen",

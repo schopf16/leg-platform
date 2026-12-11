@@ -3682,10 +3682,10 @@ msgid "person assignments"
 msgstr "Personenzuordnungen"
 
 msgid "LEG assignment"
-msgstr "LEG-Zuordnung"
+msgstr "LEG-Mitgliedschaft"
 
 msgid "LEG assignments"
-msgstr "LEG-Zuordnungen"
+msgstr "LEG-Mitgliedschaften"
 
 msgid "history entry"
 msgstr "Verlaufseintrag"
@@ -3836,11 +3836,11 @@ msgstr "Zuordnung gelöscht"
 msgid "LEG assigned"
 msgstr "LEG zugewiesen"
 
-msgid "LEG assignment ended"
-msgstr "LEG-Zuordnung beendet"
+msgid "LEG membership ended"
+msgstr "LEG-Mitgliedschaft beendet"
 
-msgid "LEG assignment deleted"
-msgstr "LEG-Zuordnung gelöscht"
+msgid "LEG membership deleted"
+msgstr "LEG-Mitgliedschaft gelöscht"
 
 msgid "Sender address changed"
 msgstr "Absender-Adresse geändert"
@@ -10665,3 +10665,150 @@ msgstr "Keine LEG hat Messpunkte in diesem Trafokreis."
 
 msgid "Metering points of the LEG in this transformer circuit and in total."
 msgstr "Messpunkte der LEG in diesem Trafokreis und insgesamt."
+
+# LEG membership end and LEG end (D-144)
+msgid "End of the LEG membership taken back"
+msgstr "Ende der LEG-Mitgliedschaft zurückgenommen"
+
+msgid "Change of LEG taken back"
+msgstr "LEG-Wechsel zurückgenommen"
+
+msgid "LEG end set"
+msgstr "Ende der LEG festgelegt"
+
+msgid "End of the LEG taken back"
+msgstr "Ende der LEG zurückgenommen"
+
+msgid "last day"
+msgstr "letzter Tag"
+
+msgid "Last day"
+msgstr "Letzter Tag"
+
+msgid "Last day %(date)s"
+msgstr "Letzter Tag %(date)s"
+
+msgid "Last day in the LEG"
+msgstr "Letzter Tag in der LEG"
+
+msgid "Last day of the LEG"
+msgstr "Letzter Tag der LEG"
+
+msgid "Up to and including this day the metering point belongs to the LEG and is billed in it. Afterwards it can be assigned to another LEG."
+msgstr "Bis und mit diesem Tag gehört der Messpunkt zur LEG und wird darin abgerechnet. Danach kann er einer anderen LEG zugewiesen werden."
+
+msgid "A change to another LEG is planned. Take back the change first."
+msgstr "Ein Wechsel zu einer anderen LEG ist geplant. Nehmen Sie zuerst den Wechsel zurück."
+
+msgid "The LEG has a last day. No metering point can belong to it beyond that day."
+msgstr "Die LEG hat einen letzten Tag. Kein Messpunkt kann über diesen Tag hinaus zu ihr gehören."
+
+msgid "The end can only be taken back before the last day."
+msgstr "Das Ende kann nur vor dem letzten Tag zurückgenommen werden."
+
+msgid "The date must be after the last day in the current LEG."
+msgstr "Das Datum muss nach dem letzten Tag in der bisherigen LEG liegen."
+
+msgid "planned"
+msgstr "geplant"
+
+msgid "Valid until"
+msgstr "Gültig bis"
+
+msgid "no end"
+msgstr "unbefristet"
+
+msgid "From %(date)s"
+msgstr "Ab %(date)s"
+
+msgid "since %(date)s"
+msgstr "seit %(date)s"
+
+msgid "The new LEG starts after the last day in %(leg)s (%(date)s)."
+msgstr "Die neue LEG beginnt nach dem letzten Tag in %(leg)s (%(date)s)."
+
+msgid "Metering point %(number)s (%(direction)s). The membership in %(leg)s ends on %(date)s."
+msgstr "Messpunkt %(number)s (%(direction)s). Die Mitgliedschaft in %(leg)s endet am %(date)s."
+
+msgid "Remove from LEG"
+msgstr "Aus LEG entfernen"
+
+msgid "Metering point %(number)s (%(direction)s). The membership in %(leg)s ends."
+msgstr "Messpunkt %(number)s (%(direction)s). Die Mitgliedschaft in %(leg)s endet."
+
+msgid "This is recorded in the history."
+msgstr "Das wird im Verlauf festgehalten."
+
+msgid "Take back the end"
+msgstr "Ende zurücknehmen"
+
+msgid "Metering point %(number)s (%(direction)s). The membership in %(leg)s no longer ends on %(date)s."
+msgstr "Messpunkt %(number)s (%(direction)s). Die Mitgliedschaft in %(leg)s endet nicht mehr am %(date)s."
+
+msgid "Take back the change"
+msgstr "Wechsel zurücknehmen"
+
+msgid "Metering point %(number)s (%(direction)s). The change to %(leg)s from %(date)s is taken back."
+msgstr "Messpunkt %(number)s (%(direction)s). Der Wechsel zu %(leg)s ab %(date)s wird zurückgenommen."
+
+msgid "in %(leg)s until %(date)s"
+msgstr "in %(leg)s bis %(date)s"
+
+msgid "Status / member"
+msgstr "Status / Mitglied"
+
+msgid "This LEG already has a last day."
+msgstr "Diese LEG hat bereits einen letzten Tag."
+
+msgid "A metering point joins this LEG only after this day. Take back that membership first."
+msgstr "Ein Messpunkt kommt erst nach diesem Tag zur LEG. Nehmen Sie diese Mitgliedschaft zuerst zurück."
+
+msgid "Without this tick the LEG cannot be ended."
+msgstr "Ohne dieses Häkchen kann die LEG nicht beendet werden."
+
+msgid "After the last day it can be archived."
+msgstr "Nach dem letzten Tag kann sie archiviert werden."
+
+msgid "The metering points of this LEG have changed. Check the list and try again."
+msgstr "Die Messpunkte dieser LEG haben sich geändert. Prüfen Sie die Liste und versuchen Sie es nochmals."
+
+msgid "A LEG can be archived only after its last day."
+msgstr "Eine LEG kann erst nach ihrem letzten Tag archiviert werden."
+
+msgid "End LEG"
+msgstr "LEG beenden"
+
+msgid "%(name)s ends. Up to and including this day its metering points are billed in it."
+msgstr "%(name)s endet. Bis und mit diesem Tag werden ihre Messpunkte darin abgerechnet."
+
+msgid "%(name)s no longer ends on %(date)s."
+msgstr "%(name)s endet nicht mehr am %(date)s."
+
+msgid "The metering points whose membership ended with the LEG stay ended."
+msgstr "Die Messpunkte, deren Mitgliedschaft mit der LEG beendet wurde, bleiben beendet."
+
+msgid "Still %(count)d metering point in this LEG"
+msgid_plural "Still %(count)d metering points in this LEG"
+msgstr[0] "Noch %(count)d Messpunkt in dieser LEG"
+msgstr[1] "Noch %(count)d Messpunkte in dieser LEG"
+
+msgid "End the memberships that run past this day on the same day"
+msgstr "Die Mitgliedschaften, die über diesen Tag hinaus laufen, am selben Tag beenden"
+
+msgid "%(label)s from %(date)s"
+msgstr "%(label)s ab %(date)s"
+
+msgid "%(label)s as of %(date)s"
+msgstr "%(label)s per %(date)s"
+
+msgid "The date must be after the start of the current membership."
+msgstr "Das Datum muss nach dem Beginn der jetzigen Mitgliedschaft liegen."
+
+msgid "The last day must not be before the start of the membership."
+msgstr "Der letzte Tag darf nicht vor dem Beginn der Mitgliedschaft liegen."
+
+msgid "This membership has already ended."
+msgstr "Diese Mitgliedschaft ist schon beendet."
+
+msgid "This change can no longer be taken back."
+msgstr "Dieser Wechsel kann nicht mehr zurückgenommen werden."

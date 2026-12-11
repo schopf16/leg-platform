@@ -47,8 +47,14 @@ class HistoryEvent(models.TextChoices):
     PERSON_ASSIGNMENT_ENDED = "person_assignment_ended", _("Person assignment ended")
     PERSON_ASSIGNMENT_DELETED = "person_assignment_deleted", _("Person assignment deleted")
     LEG_ASSIGNED = "leg_assigned", _("LEG assigned")
-    LEG_ASSIGNMENT_ENDED = "leg_assignment_ended", _("LEG assignment ended")
-    LEG_ASSIGNMENT_DELETED = "leg_assignment_deleted", _("LEG assignment deleted")
+    LEG_ASSIGNMENT_ENDED = "leg_assignment_ended", _("LEG membership ended")
+    LEG_ASSIGNMENT_DELETED = "leg_assignment_deleted", _("LEG membership deleted")
+    # D-144: the planned end of a LEG membership or the planned change to another LEG was taken back (ids and dates).
+    LEG_ASSIGNMENT_END_WITHDRAWN = "leg_assignment_end_withdrawn", _("End of the LEG membership taken back")
+    LEG_SWITCH_WITHDRAWN = "leg_switch_withdrawn", _("Change of LEG taken back")
+    # D-144: the LEG itself got a last day, or the last day was taken back (subject: the LEG).
+    LEG_ENDED = "leg_ended", _("LEG end set")
+    LEG_END_WITHDRAWN = "leg_end_withdrawn", _("End of the LEG taken back")
     # Steps of a metering point towards the grid operator (D-079).
     REGISTERED_WITH_OPERATOR = "registered_with_operator", _("Marked as notified")
     CONFIRMATION_RECORDED = "confirmation_recorded", _("Confirmation recorded")

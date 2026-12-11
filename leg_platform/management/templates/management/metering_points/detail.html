@@ -3,7 +3,8 @@
 The detail page of a metering point (LEG-Design-Vorgaben/verwaltung/messpunkte/detail/referenz/messpunkt-detail-desktop,
 -aktiv-desktop and handy/referenz/messpunkt-detail-handy, -aktiv, -bestaetigt; D-079). Cards left and right on a
 desktop, one under the other on a phone. The banner names every problem with its full sentence. The status
-card has the button of the next step, the cards of the LEG and of the person their buttons. The one button
+card has the button of the next step, the cards of the LEG and of the person their buttons (the LEG card: D-144,
+"Remove from LEG", "Take back the end" or "Take back the change" next to "Change LEG" / "Assign LEG"). The one button
 at the top right is "Delete metering point" (red outline, only without a history) or "Archive metering point";
 on a phone it stands at the end of the page.
 {% endcomment %}
@@ -65,12 +66,18 @@ on a phone it stands at the end of the page.
     <div class="mgmt-col">
       <section class="mgmt-card">
         <div class="mgmt-card-head"><h2>{% translate "LEG" %}</h2>
-          {% if can_change %}<a class="btn btn-accent-outline btn-xs" href="{% url 'management:metering_points_leg' point.pk %}?next={{ current_url|urlencode:'' }}">{% if has_leg %}{% translate "Change LEG" %}{% else %}{% translate "Assign LEG" %}{% endif %}</a>{% endif %}
+          {% if can_change %}
+            <span class="mgmt-card-buttons">
+              {% if leg_state.can_withdraw_switch %}<a class="btn btn-secondary-action btn-xs" href="{% url 'management:metering_points_leg_switch_withdraw' point.pk %}?next={{ current_url|urlencode:'' }}">{% translate "Take back the change" %}</a>
+              {% elif leg_state.can_withdraw_end %}<a class="btn btn-secondary-action btn-xs" href="{% url 'management:metering_points_leg_end_withdraw' point.pk %}?next={{ current_url|urlencode:'' }}">{% translate "Take back the end" %}</a>
+              {% elif leg_state.can_end %}<a class="btn btn-danger-outline btn-xs" href="{% url 'management:metering_points_leg_end' point.pk %}?next={{ current_url|urlencode:'' }}">{% translate "Remove from LEG" %}</a>{% endif %}
+              <a class="btn btn-accent-outline btn-xs" href="{% url 'management:metering_points_leg' point.pk %}?next={{ current_url|urlencode:'' }}">{{ leg_button }}</a>
+            </span>
+          {% endif %}
         </div>
         <dl class="mgmt-facts">
           {% for row in leg_rows %}
-            <div class="mgmt-fact"><dt>{{ row.label }}</dt><dd>{{ row.name }}{% if row.url %}{% translate "Go to the LEG page" as leg_label %}{% include "management/_goto.html" with url=row.url label=leg_label %}{% endif %}{% if row.note %} <span class="mgmt-note-inline">{{ row.note }}</span>{% endif %}</dd></div>
-            {% if row.single %}<div class="mgmt-fact"><dt>{% translate "Valid from" %}</dt><dd class="tnum">{{ row.valid_from|date:"d.m.Y" }}</dd></div>{% endif %}
+            <div class="mgmt-fact"><dt>{{ row.label }}</dt><dd{% if row.date %} class="tnum"{% endif %}>{{ row.text }}{% if row.url %}{% translate "Go to the LEG page" as leg_label %}{% include "management/_goto.html" with url=row.url label=leg_label %}{% endif %}{% if row.note %} <span class="mgmt-note-inline">{{ row.note }}</span>{% endif %}</dd></div>
           {% empty %}
             {% translate "no LEG" as missing_leg %}
             <div class="mgmt-fact"><dt>{% translate "Assigned" %}</dt><dd>{% include "management/_missing.html" with text=missing_leg %}</dd></div>

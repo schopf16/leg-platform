@@ -180,7 +180,19 @@ class MatrixBase(TestCase):
         cls.point_without_leg = make_metering_point(61)  # no LEG: the target of the LEG page
         cls.point_archived = make_metering_point(7, location=cls.place, is_archived=True)
         assign_leg(cls.point_registered, cls.leg, d - timedelta(days=30))
-        assign_leg(cls.point_active, cls.leg, d - timedelta(days=30))
+        cls.active_leg_assignment = assign_leg(cls.point_active, cls.leg, d - timedelta(days=30))
+        # D-144: a membership whose end lies ahead, a planned change of LEG and a LEG with a last day ahead.
+        cls.leg_moving = make_leg("LEG Moving")
+        cls.leg_next = make_leg("LEG Next")
+        cls.leg_ending = make_leg("LEG Ending", valid_to=d + timedelta(days=60))
+        cls.point_leaving = make_metering_point(62, location=cls.place)
+        cls.leaving = assign_leg(cls.point_leaving, cls.leg_moving, d - timedelta(days=30), d + timedelta(days=20))
+        cls.point_switching = make_metering_point(63, location=cls.place)
+        switch_from = assign_leg(cls.point_switching, cls.leg_moving, d - timedelta(days=30), d + timedelta(days=19))
+        cls.switch_to = LegAssignment.objects.create(
+            metering_point=cls.point_switching, leg=cls.leg_next, valid_from=d + timedelta(days=20),
+            previous_assignment=switch_from, previous_valid_to=None,
+        )
         cls.active_assignment = assign_person(cls.point_active, cls.anna, d - timedelta(days=30))
         cls.future_assignment = assign_person(cls.point_future, cls.anna, d + timedelta(days=30))
         cls.setup_onboarding(d)
@@ -248,6 +260,10 @@ class MatrixBase(TestCase):
         d, date = TODAY, lambda days: (TODAY + timedelta(days=days)).isoformat()
         address = {"street": "Examplestrasse", "house_number": "77", "postal_code": "3000", "town": "Bern"}
         pk = lambda obj: (obj.pk,)  # noqa: E731
+        members = ",".join(
+            str(point_id) for point_id in
+            LegAssignment.objects.not_ended(d).filter(leg=self.leg).values_list("metering_point_id", flat=True)
+        )
         return [
             Case("overview"),
             Case("settings", data={
@@ -361,6 +377,15 @@ class MatrixBase(TestCase):
             Case("metering_points_start", pk(self.point_standby), {"start_date": date(0)}, True),
             Case("metering_points_terminate", pk(self.point_active), {"terminated_on": month_end(d).isoformat()}, True),
             Case("metering_points_leg", pk(self.point_active), {"leg": str(self.leg_clean.pk), "valid_from": date(1)}, True),
+            Case(
+                "metering_points_leg_end", pk(self.point_active),
+                {"valid_to": date(10), "assignment": str(self.active_leg_assignment.pk)}, True,
+            ),
+            Case("metering_points_leg_end_withdraw", pk(self.point_leaving), {"assignment": str(self.leaving.pk)}, True),
+            Case(
+                "metering_points_leg_switch_withdraw", pk(self.point_switching), {"assignment": str(self.switch_to.pk)},
+                True,
+            ),
             Case("metering_points_person", pk(self.point_registered), {"person": self.anna.email, "valid_from": date(0)}, True),
             Case(
                 "metering_points_person_end", pk(self.point_active),
@@ -383,7 +408,10 @@ class MatrixBase(TestCase):
                 "legs_metering_point_assign", pk(self.leg),
                 {"metering_point": str(self.point_without_leg.pk), "valid_from": date(0)}, True,
             ),
-            Case("legs_archive", pk(self.leg), {}, True),
+            Case("legs_end", pk(self.leg), {"valid_to": date(30), "end_members": "1", "members": members}, True),
+            Case("legs_end_withdraw", pk(self.leg_ending), {}, True),
+            # Archiving only after the last day or without any member ever (D-144).
+            Case("legs_archive", pk(self.leg_clean), {}, True),
             Case("legs_delete", pk(self.leg_clean), {}, True),
         ]
 

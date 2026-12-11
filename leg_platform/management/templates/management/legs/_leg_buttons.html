@@ -1,9 +1,14 @@
 {% load i18n %}{% comment %}
-The one button at the top right of the detail page of a LEG (D-080): "Delete LEG" (red outline, only without a
-history = no metering point was ever assigned), else "Archive LEG" (neutral); an archived
-LEG offers "Restore LEG". Context: ``leg``, ``show_delete``, ``show_archive``, ``current_url``.
-{% endcomment %}{% if show_delete %}
+The one button at the top right of the detail page of a LEG (D-080, D-144), by ``leg_action``: "Delete LEG" (red
+outline, only without a history = no metering point was ever assigned), "End LEG" (neutral), "Take back the end"
+(before the last day), "Archive LEG" (after the last day); an archived LEG offers "Restore LEG". On the last day
+itself there is none. Context: ``leg``, ``leg_action``, ``current_url``.
+{% endcomment %}{% if leg_action == "delete" %}
   <a class="btn btn-danger-outline" href="{% url 'management:legs_delete' leg.pk %}">{% translate "Delete LEG" %}</a>
-{% elif show_archive %}
+{% elif leg_action == "end" %}
+  <a class="btn btn-secondary-action" href="{% url 'management:legs_end' leg.pk %}?next={{ current_url|urlencode:'' }}">{% translate "End LEG" %}</a>
+{% elif leg_action == "withdraw_end" %}
+  <a class="btn btn-secondary-action" href="{% url 'management:legs_end_withdraw' leg.pk %}?next={{ current_url|urlencode:'' }}">{% translate "Take back the end" %}</a>
+{% elif leg_action == "archive" or leg_action == "restore" %}
   <form method="post" action="{% url 'management:legs_archive' leg.pk %}" class="mgmt-inline-form">{% csrf_token %}<input type="hidden" name="next" value="{{ current_url }}">{% if leg.is_archived %}<input type="hidden" name="archive" value="0"><button type="submit" class="btn btn-secondary-action">{% translate "Restore LEG" %}</button>{% else %}<button type="submit" class="btn btn-secondary-action">{% translate "Archive LEG" %}</button>{% endif %}</form>
 {% endif %}

@@ -264,11 +264,17 @@ class AssigningAMeteringPointToALegTests(TestCase):
             leg_services.assign_metering_point(self.other, make_metering_point(4), TODAY, self.actor, today=TODAY)
         self.assertEqual(caught.exception.code, "leg_archived")
 
-    def test_the_day_must_be_after_the_start_of_an_earlier_assignment(self):
+    def test_the_day_is_not_in_the_past_and_not_on_or_before_an_earlier_last_day(self):
+        # Owner 2026-12-11: no past first day (this replaces "after the start of an earlier assignment", which a day of
+        # today or later always is once the earlier one has ended).
         point = make_metering_point(5)
         assign_leg(point, self.other, date(2026, 6, 1), valid_to=date(2026, 6, 10))
         with self.assertRaises(assignments.AssignmentError) as caught:
             leg_services.assign_metering_point(self.leg, point, date(2026, 5, 1), self.actor, today=date(2026, 6, 15))
-        self.assertEqual(caught.exception.code, "starts_not_after_previous")
+        self.assertEqual(caught.exception.code, "date_in_past")
+        # Planned ahead while the earlier one still runs: only after its last day.
+        with self.assertRaises(assignments.AssignmentError) as caught:
+            leg_services.assign_metering_point(self.leg, point, date(2026, 6, 10), self.actor, today=date(2026, 6, 5))
+        self.assertEqual(caught.exception.code, "starts_not_after_end")
         self.assertEqual(point.leg_assignments.count(), 1)
         self.assertEqual(MeteringPoint.objects.get(pk=point.pk).leg_assignments.get().leg, self.other)

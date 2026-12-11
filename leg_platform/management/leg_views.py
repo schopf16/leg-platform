@@ -1,5 +1,6 @@
 """The LEG pages (D-080): list, detail with its metering points, and the dialogs (create, quota, master data,
-archive, delete). Rules live in ``leg_platform.community`` (``legs``, ``leg_list``, ``leg_services``).
+end and take back the end (D-144), archive, delete). Rules live in ``leg_platform.community`` (``legs``,
+``leg_list``, ``leg_services``).
 
 Every staff account may use every page (D-086); an archived LEG is read-only (D-085).
 """
@@ -12,16 +13,23 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, ngettext
 from django.views import View
 
 from leg_platform.community import assignments, grid_operator, leg_list, leg_services, legs, preferences, problems
-from leg_platform.community.models import LEGAL_MINIMUM_QUOTA_PERCENT, Leg, ManagementSettings, TransformerCircuit
+from leg_platform.community.models import (
+    LEGAL_MINIMUM_QUOTA_PERCENT,
+    Direction,
+    Leg,
+    LegAssignment,
+    ManagementSettings,
+    TransformerCircuit,
+)
 from leg_platform.management import lists
 from leg_platform.management.access import ManagementAccessMixin
-from leg_platform.management.leg_forms import LegCreateForm, LegPointForm, MasterDataForm, QuotaForm
+from leg_platform.management.leg_forms import LegCreateForm, LegEndForm, LegPointForm, MasterDataForm, QuotaForm, parse_ids
 from leg_platform.management.location_views import DialogView, count_phrase
-from leg_platform.management.metering_point_forms import ASSIGNMENT_ERRORS
+from leg_platform.management.metering_point_forms import LEG_MEMBERSHIP_ERRORS
 from leg_platform.management.metering_point_views import format_date
 from leg_platform.management.returns import created_redirect, return_url, with_next
 
@@ -68,9 +76,54 @@ def member_columns():
         lists.Column("number", gettext_lazy("Metering point"), width=400, keep=True),
         lists.Column("address", gettext_lazy("Address"), width=150),
         lists.Column("circuit", gettext_lazy("Transformer circuit"), width=140),
-        lists.Column("status", gettext_lazy("Status"), width=130),
+        lists.Column("status", gettext_lazy("Status / member"), width=130),
         lists.Column("occupant", gettext_lazy("Occupied by"), width=120),
     )
+
+
+LEG_END_ERRORS = {
+    "already_ended": gettext_lazy("This LEG already has a last day."),
+    "members_after_end": gettext_lazy(
+        "A metering point joins this LEG only after this day. Take back that membership first."
+    ),
+    "date_in_past": gettext_lazy("The date must not be in the past."),
+    "members_open": gettext_lazy("Without this tick the LEG cannot be ended."),
+    "members_changed": gettext_lazy(
+        "The metering points of this LEG have changed. Check the list and try again."
+    ),
+    "end_not_withdrawable": gettext_lazy("The end can only be taken back before the last day."),
+    "not_ended": gettext_lazy("A LEG can be archived only after its last day."),
+}
+
+
+def last_day_text(leg):
+    """"Last day 31.12.2026" for a LEG with an end (D-144), else ""."""
+    return _("Last day %(date)s") % {"date": format_date(leg.valid_to)} if leg.valid_to else ""
+
+
+def member_period(member):
+    """The second line of the status cell (D-144): "since <from>" or "<from> – <to>"."""
+    if member.since is None:
+        return ""
+    if member.until is None:
+        return _("since %(date)s") % {"date": format_date(member.since)}
+    return f"{format_date(member.since)} – {format_date(member.until)}"
+
+
+def leg_action(leg, today):
+    """The one button at the top right (D-144): delete (never had a member), restore, end, take back the end (before
+    the last day) or archive (after it); None on the last day itself."""
+    if leg.is_archived:
+        return "restore"
+    if leg_services.can_delete(leg):
+        return "delete"
+    if leg.valid_to is None:
+        return "end"
+    if leg.valid_to > today:
+        return "withdraw_end"
+    if leg.valid_to < today:
+        return "archive"
+    return None
 
 
 def problem_text(summary, kinds, threshold):
@@ -129,6 +182,7 @@ def list_entry(row, threshold):
         "tier_tone": TIER_TONES.get(summary.tier, ""),
         "tier_label": legs.DiscountTier(summary.tier).label,
         "detail_url": reverse("management:legs_detail", args=[row.leg.pk]),
+        "last_day": last_day_text(row.leg),
     }
 
 
@@ -167,7 +221,6 @@ class LegDetailView(ManagementAccessMixin, View):
         summary = legs.summaries([leg], threshold, today)[leg.pk]
         # An archived LEG is read-only (D-085): only "Restore LEG", even if it could be deleted.
         can_change = not leg.is_archived
-        show_delete = leg_services.can_delete(leg) and can_change
         level = legs.quota_level(leg.production_quota_percent, threshold)
         circuits = [
             {"number": number, "url": reverse("management:circuits_detail", args=[pk])}
@@ -191,8 +244,10 @@ class LegDetailView(ManagementAccessMixin, View):
             "circuits": circuits,
             "back_url": return_url(request, reverse("management:legs")),
             "can_change": can_change,
-            "show_delete": show_delete,
-            "show_archive": leg.is_archived or not show_delete,
+            # An ended LEG takes no new metering point (D-144).
+            "can_assign": can_change and leg.valid_to is None,
+            "leg_action": leg_action(leg, today),
+            "last_day": format_date(leg.valid_to) if leg.valid_to else "",
             "current_url": request.get_full_path(),
             "show_new": request.GET.get("new") == "1" and can_change,
         }
@@ -223,6 +278,7 @@ class LegDetailView(ManagementAccessMixin, View):
                         "management:circuits_detail", args=[point.location.transformer_circuit_id]
                     ) if point.location_id and point.location.transformer_circuit_id else "",
                     "occupant": occupants.get(point.pk, ""),
+                    "period": member_period(member),
                     "has_person": point.pk in occupants,
                     "point_url": reverse("management:metering_points_detail", args=[point.pk]),
                     "switch_url": with_next(reverse("management:metering_points_leg", args=[point.pk]), request),
@@ -271,6 +327,15 @@ def archived_refusal(request, pk):
         messages.error(request, _("This LEG is archived."))
         return redirect(return_url(request, reverse("management:legs_detail", args=[pk])))
     return None
+
+
+def ended_refusal(request, pk, text):
+    """Redirect with ``text`` if the LEG has a last day (D-144), else the archive refusal or None."""
+    refused = archived_refusal(request, pk)
+    if refused is None and get_object_or_404(Leg, pk=pk).valid_to is not None:
+        messages.error(request, text)
+        return redirect(return_url(request, reverse("management:legs_detail", args=[pk])))
+    return refused
 
 
 class LegObjectDialog(DialogView):
@@ -350,6 +415,9 @@ class LegPointAssignView(LegObjectDialog):
     submit_label = gettext_lazy("Assign metering point")
     template_name = "management/legs/dialog_assign.html"
 
+    def refusal(self, request, *args, **kwargs):
+        return ended_refusal(request, kwargs["pk"], LEG_MEMBERSHIP_ERRORS["leg_ended"])
+
     def get_form(self, data=None):
         return LegPointForm(data)
 
@@ -364,29 +432,154 @@ class LegPointAssignView(LegObjectDialog):
         try:
             leg_services.assign_metering_point(self.leg(), data["metering_point"], data["valid_from"], request.user)
         except assignments.AssignmentError as error:
-            if error.code == "leg_archived":
-                return archived_refusal(request, self.kwargs["pk"])
+            if error.code in ("leg_archived", "leg_ended"):
+                return ended_refusal(request, self.kwargs["pk"], LEG_MEMBERSHIP_ERRORS["leg_ended"])
             if error.code == "leg_missing":
                 raise Http404 from None
             form.add_error(
-                "valid_from" if error.code == "starts_not_after_previous" else "metering_point",
-                ASSIGNMENT_ERRORS.get(error.code, _("This change is not possible.")),
+                "valid_from" if error.code in ("starts_not_after_previous", "starts_not_after_end", "date_in_past")
+                else "metering_point",
+                LEG_MEMBERSHIP_ERRORS.get(error.code, _("This change is not possible.")),
             )
             return None
         messages.success(request, _("Saved."))
         return redirect(self.back(request))
 
 
+def still_members(leg, today):
+    """The memberships the dialog "End LEG" lists (``leg_services.listed_memberships``: one source with the check of
+    the service), by number."""
+    return list(
+        leg_services.listed_memberships(leg, today).select_related("metering_point__location")
+        .order_by("metering_point__number", "metering_point_id")
+    )
+
+
+class LegEndView(LegObjectDialog):
+    """"End LEG" (D-144): the last day of the LEG. Every membership must end on or before it; the box ends the ones
+    that run past it on the same day. Refused for an archived LEG and for one that already has a last day."""
+
+    title = gettext_lazy("End LEG")
+    submit_label = gettext_lazy("End LEG")
+    template_name = "management/legs/dialog_end.html"
+    form_class = LegEndForm
+
+    def refusal(self, request, *args, **kwargs):
+        return ended_refusal(request, kwargs["pk"], LEG_END_ERRORS["already_ended"])
+
+    def get_lead(self):
+        return _("%(name)s ends. Up to and including this day its metering points are billed in it.") % {
+            "name": self.leg().name,
+        }
+
+    def render_dialog(self, request, form, **extra):
+        rows = still_members(self.leg(), timezone.localdate())
+        count = len(rows)
+        points = []
+        for row in rows:
+            point = row.metering_point
+            parts = [str(Direction(point.direction).label)]
+            if point.location_id:
+                parts.append(f"{point.location.street} {point.location.house_number}")
+            if row.valid_to is not None:
+                # A planned last day (also before a change to another LEG): the tick leaves it alone if it is not later.
+                parts.append(_("until %(date)s") % {"date": format_date(row.valid_to)})
+            points.append({"point": point, "text": ", ".join(parts)})
+        checked = request.method == "POST" and bool(request.POST.get("end_members"))
+        return super().render_dialog(
+            request, form, members=points, member_count=count, checked=checked,
+            hidden_values=[("members", ",".join(str(row.metering_point_id) for row in rows))],
+            box_title=ngettext(
+                "Still %(count)d metering point in this LEG", "Still %(count)d metering points in this LEG", count
+            ) % {"count": count},
+            # Neutral: the tick ends only the memberships that run past the chosen day (D-144).
+            box_label=_("End the memberships that run past this day on the same day"),
+            **extra,
+        )
+
+    def save(self, request, form):
+        expected = parse_ids(request.POST.get("members", ""))
+        if expected is None:
+            form.add_error(None, LEG_END_ERRORS["members_changed"])
+            return None
+        data = form.cleaned_data
+        try:
+            leg_services.end_leg(
+                self.leg(), data["valid_to"], end_members=data["end_members"], expected_points=expected,
+                actor=request.user,
+            )
+        except leg_services.Archived:
+            return archived_refusal(request, self.kwargs["pk"])
+        except leg_services.LegEndError as error:
+            field = {"members_after_end": "valid_to", "date_in_past": "valid_to", "members_open": "end_members"}.get(
+                error.code
+            )
+            form.add_error(field, LEG_END_ERRORS.get(error.code, _("This change is not possible.")))
+            return None
+        messages.success(request, _("Saved."))
+        return redirect(self.back(request))
+
+
+class LegEndWithdrawView(ManagementAccessMixin, View):
+    """"Take back the end" of a LEG (D-144): a question, then the last day is removed; only before that day. The
+    memberships ended with it stay ended."""
+
+    def refusal(self, request, *args, **kwargs):
+        return archived_refusal(request, kwargs["pk"])
+
+    def back(self, request, pk):
+        return return_url(request, reverse("management:legs_detail", args=[pk]))
+
+    def get(self, request, pk):
+        leg = get_object_or_404(Leg, pk=pk)
+        if leg.valid_to is None or leg.valid_to <= timezone.localdate():
+            raise Http404
+        return render(
+            request,
+            "management/dialog_form.html",
+            {
+                "page_title": _("Take back the end"),
+                "dialog_lead": _("%(name)s no longer ends on %(date)s.") % {
+                    "name": leg.name, "date": format_date(leg.valid_to),
+                },
+                "dialog_hint": " ".join((
+                    _("The metering points whose membership ended with the LEG stay ended."),
+                    _("This is recorded in the history."),
+                )),
+                "submit_label": _("Take back the end"),
+                "back_url": self.back(request, pk),
+                "form": None,
+            },
+        )
+
+    def post(self, request, pk):
+        leg = get_object_or_404(Leg, pk=pk)
+        try:
+            leg_services.withdraw_end(leg, request.user)
+        except leg_services.Archived:
+            return archived_refusal(request, pk)
+        except leg_services.LegEndError as error:
+            messages.error(request, LEG_END_ERRORS.get(error.code, _("This change is not possible.")))
+            return redirect(self.back(request, pk))
+        messages.success(request, _("Saved."))
+        return redirect(self.back(request, pk))
+
+
 class LegArchiveView(ManagementAccessMixin, View):
-    """Archive (or restore) button: POST only."""
+    """Archive (or restore) button: POST only. Archiving only after the last day or without any member ever (D-144)."""
 
     http_method_names = ["post"]
 
     def post(self, request, pk):
         leg = get_object_or_404(Leg, pk=pk)
-        leg_services.set_archived(leg, request.POST.get("archive") != "0", request.user)
+        back = return_url(request, reverse("management:legs_detail", args=[pk]))
+        try:
+            leg_services.set_archived(leg, request.POST.get("archive") != "0", request.user)
+        except leg_services.LegEndError as error:
+            messages.error(request, LEG_END_ERRORS[error.code])
+            return redirect(back)
         messages.success(request, _("Saved."))
-        return redirect(return_url(request, reverse("management:legs_detail", args=[pk])))
+        return redirect(back)
 
 
 class LegDeleteView(ManagementAccessMixin, View):

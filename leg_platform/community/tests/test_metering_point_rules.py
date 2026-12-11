@@ -49,11 +49,11 @@ class DeletedMeanwhileTests(TestCase):
             metering_points.update(point, location=None)
         self.assertEqual(caught.exception.code, "missing")
         with self.assertRaises(assignments.AssignmentError) as caught:
-            leg_services.assign_metering_point(leg, point, day(1))
+            leg_services.assign_metering_point(leg, point, day(1), today=TODAY)
         self.assertEqual(caught.exception.code, "point_missing")
         leg.delete()
         with self.assertRaises(assignments.AssignmentError) as caught:
-            leg_services.assign_metering_point(leg, other, day(1))
+            leg_services.assign_metering_point(leg, other, day(1), today=TODAY)
         self.assertEqual(caught.exception.code, "leg_missing")
 
 

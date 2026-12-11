@@ -8,6 +8,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
@@ -117,7 +118,7 @@ class MeteringPointForm(ManagementForm):
         number.after_template = "management/metering_points/_number_after.html"
         number.widget.attrs["data-prefix"] = self.prefix_text
         number.widget.attrs["data-check-url"] = reverse("management:metering_points_check_number")
-        self.fields["leg"].queryset = Leg.objects.filter(is_archived=False).order_by("name")
+        self.fields["leg"].queryset = Leg.objects.filter(is_archived=False, valid_to__isnull=True).order_by("name")
         keep = [point.location_id] if point is not None else []
         if location is not None:
             keep.append(location.pk)
@@ -309,6 +310,29 @@ class AssignmentEndForm(DialogForm):
     hint = _("Afterwards the metering point has no person. The person stays visible in the history.")
 
 
+class LegMembershipEndForm(DialogForm):
+    """"Remove from LEG" (D-144): the last day of the membership the dialog showed (hidden ``assignment``, D-084)."""
+
+    valid_to = date_field(_("Last day in the LEG"), initial="today")
+    assignment = forms.CharField(widget=forms.HiddenInput, max_length=12)
+    layout = [("single", ["valid_to"])]
+    hint = _(
+        "Up to and including this day the metering point belongs to the LEG and is billed in it. "
+        "Afterwards it can be assigned to another LEG."
+    )
+
+    def clean_valid_to(self):
+        # No past dates (owner 2026-12-08); the service checks again.
+        return not_in_past(self.cleaned_data["valid_to"])
+
+
+def not_in_past(value):
+    """``value`` if it is today or later, else the field error "The date must not be in the past."."""
+    if value < timezone.localdate():
+        raise forms.ValidationError(_("The date must not be in the past."), code="date_in_past")
+    return value
+
+
 def leg_field(label):
     """The LEG drop-down of the assignment dialogs: nothing is chosen in advance (D-094)."""
     return select_field(label, Leg.objects.none(), _("No LEG chosen yet"), required=True)
@@ -323,7 +347,11 @@ class LegAssignForm(DialogForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["leg"].queryset = Leg.objects.filter(is_archived=False).order_by("name")
+        self.fields["leg"].queryset = Leg.objects.filter(is_archived=False, valid_to__isnull=True).order_by("name")
+
+    def clean_valid_from(self):
+        # No past dates (owner 2026-12-11); the service checks again.
+        return not_in_past(self.cleaned_data["valid_from"])
 
 
 class LegSwitchForm(DialogForm):
@@ -341,10 +369,14 @@ class LegSwitchForm(DialogForm):
         self.metering_point = metering_point
         self.related = leg_switch.related_points(metering_point, today)
         self.fields["leg"].queryset = (
-            Leg.objects.filter(is_archived=False).exclude(pk=current_leg_id).order_by("name")
+            Leg.objects.filter(is_archived=False, valid_to__isnull=True).exclude(pk=current_leg_id).order_by("name")
         )
         # Submitted ids are checked against the related points, never trusted.
         self.fields["also"].queryset = MeteringPoint.objects.filter(pk__in=[point.pk for point in self.related])
+
+    def clean_valid_from(self):
+        # No past dates (owner 2026-12-11); the service checks again.
+        return not_in_past(self.cleaned_data["valid_from"])
 
 
 class LocationPointForm(DialogForm):
@@ -405,6 +437,20 @@ ASSIGNMENT_ERRORS = {
     "point_archived": _("This metering point is archived."),
     "point_missing": _("This metering point does not exist any more."),
     "already_has_leg": _("This metering point already has a LEG."),
+    "later_assignment": _("A change to another LEG is planned. Take back the change first."),
+    "leg_ended": _("The LEG has a last day. No metering point can belong to it beyond that day."),
+    "end_not_withdrawable": _("The end can only be taken back before the last day."),
+    "starts_not_after_end": _("The date must be after the last day in the current LEG."),
+    "date_in_past": _("The date must not be in the past."),
+}
+
+# The same refusals in the words of a LEG membership (owner 2026-12-08: "membership", never "assignment", for a LEG).
+LEG_MEMBERSHIP_ERRORS = {
+    **ASSIGNMENT_ERRORS,
+    "starts_not_after_previous": _("The date must be after the start of the current membership."),
+    "end_before_start": _("The last day must not be before the start of the membership."),
+    "already_ended": _("This membership has already ended."),
+    "not_deletable": _("This change can no longer be taken back."),
 }
 
 STATUS_ERRORS = {

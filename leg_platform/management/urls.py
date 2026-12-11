@@ -148,6 +148,15 @@ urlpatterns = [
     path("metering-points/<int:pk>/start-date/", mp_views.StartDateView.as_view(), name="metering_points_start"),
     path("metering-points/<int:pk>/terminate/", mp_views.TerminateView.as_view(), name="metering_points_terminate"),
     path("metering-points/<int:pk>/leg/", mp_views.LegView.as_view(), name="metering_points_leg"),
+    path("metering-points/<int:pk>/leg/end/", mp_views.LegMembershipEndView.as_view(), name="metering_points_leg_end"),
+    path(
+        "metering-points/<int:pk>/leg/end/withdraw/", mp_views.LegEndWithdrawView.as_view(),
+        name="metering_points_leg_end_withdraw",
+    ),
+    path(
+        "metering-points/<int:pk>/leg/change/withdraw/", mp_views.LegSwitchWithdrawView.as_view(),
+        name="metering_points_leg_switch_withdraw",
+    ),
     path("metering-points/<int:pk>/person/", mp_views.PersonView.as_view(), name="metering_points_person"),
     path(
         "metering-points/<int:pk>/person/end/", mp_views.PersonEndView.as_view(), name="metering_points_person_end"
@@ -169,6 +178,8 @@ urlpatterns = [
         "legs/<int:pk>/metering-points/assign/", leg_views.LegPointAssignView.as_view(),
         name="legs_metering_point_assign",
     ),
+    path("legs/<int:pk>/end/", leg_views.LegEndView.as_view(), name="legs_end"),
+    path("legs/<int:pk>/end/withdraw/", leg_views.LegEndWithdrawView.as_view(), name="legs_end_withdraw"),
     path("legs/<int:pk>/archive/", leg_views.LegArchiveView.as_view(), name="legs_archive"),
     path("legs/<int:pk>/delete/", leg_views.LegDeleteView.as_view(), name="legs_delete"),
 ]

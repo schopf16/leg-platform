@@ -23,6 +23,7 @@ from leg_platform.community import (
     grid_operator,
     history,
     labels,
+    leg_services,
     leg_switch,
     location_list,
     locations,
@@ -48,10 +49,12 @@ from leg_platform.management.access import ManagementAccessMixin
 from leg_platform.management.location_views import DialogView, LocationObjectDialog, archived_redirect, event_label
 from leg_platform.management.metering_point_forms import (
     ASSIGNMENT_ERRORS,
+    LEG_MEMBERSHIP_ERRORS,
     STATUS_ERRORS,
     AssignmentEndForm,
     ConfirmationForm,
     LegAssignForm,
+    LegMembershipEndForm,
     LegSwitchForm,
     LocationPointForm,
     MeteringPointForm,
@@ -286,6 +289,32 @@ def assignment_rows(chain, *, single_label, name_of, url_of):
     return rows
 
 
+def leg_rows(state):
+    """The rows of the card "LEG" (D-144): the LEG, its first and last day ("no end" when open, "planned" when the
+    last day lies ahead) and a planned change to another LEG. Past memberships are only in the history."""
+    current = state.current
+    if current is None:
+        return []
+    planned_note = _("planned")
+    rows = [
+        {"label": _("Assigned"), "text": current.leg.name, "url": reverse("management:legs_detail", args=[current.leg_id])},
+        {"label": _("Valid from"), "text": format_date(current.valid_from), "date": True},
+        {
+            "label": _("Valid until"),
+            "text": format_date(current.valid_to) if current.valid_to else _("no end"),
+            "date": current.valid_to is not None,
+            "note": planned_note if current.valid_to and current.valid_to > state.today else "",
+        },
+    ]
+    planned = state.planned
+    if planned is not None:
+        rows.append({
+            "label": _("From %(date)s") % {"date": format_date(planned.valid_from)}, "text": planned.leg.name,
+            "url": reverse("management:legs_detail", args=[planned.leg_id]), "note": planned_note,
+        })
+    return rows
+
+
 class MeteringPointDetailView(ManagementAccessMixin, View):
     """The detail page."""
 
@@ -295,13 +324,9 @@ class MeteringPointDetailView(ManagementAccessMixin, View):
         can_change = not point.is_archived
         status = point.status(today)
         found = problems.metering_point_problems(point, today)
-        leg_chain = metering_points.chain(assignments.LEG, point, today)
+        leg_state = leg_switch.membership(point, today)
         person_chain = metering_points.chain(assignments.PERSON, point, today)
         show_delete = metering_points.can_delete(point)
-        leg_rows = assignment_rows(
-            leg_chain, single_label=_("Assigned"), name_of=lambda item: item.leg.name,
-            url_of=lambda item: reverse("management:legs_detail", args=[item.leg_id]),
-        )
         person_rows = assignment_rows(
             person_chain, single_label=_("Occupied by"), name_of=lambda item: person_name(item.person),
             url_of=lambda item: reverse("management:persons_detail", args=[item.person_id]),
@@ -326,9 +351,12 @@ class MeteringPointDetailView(ManagementAccessMixin, View):
             "location_url": reverse("management:locations_detail", args=[location.pk]) if location else "",
             "circuit": circuit.grid_number if circuit else "",
             "circuit_url": reverse("management:circuits_detail", args=[circuit.pk]) if circuit else "",
-            "leg_rows": leg_rows,
+            "leg_rows": leg_rows(leg_state),
+            "leg_state": leg_state,
             "person_rows": person_rows,
-            "has_leg": bool(leg_chain),
+            "has_leg": leg_state.current is not None,
+            # After a last day without a planned change the next LEG is assigned, not changed (D-144).
+            "leg_button": _("Change LEG") if leg_state.current is not None and not leg_state.after_end else _("Assign LEG"),
             "has_person": bool(person_chain),
             "status_action": status_action,
             "status_action_label": STEP_ROUTES[status_action][1] if status_action else "",
@@ -379,6 +407,12 @@ def history_rows(point):
         detail = entry.detail
         if entry.event == HistoryEvent.CONFIRMATION_RECORDED and detail.get("start_date"):
             label = _("%(label)s, start date %(date)s") % {"label": label, "date": format_iso(detail["start_date"])}
+        # The LEG events name their day (owner 2026-12-08): "LEG assigned from 01.01.2027", "LEG membership ended
+        # as of 31.12.2026"; an older entry without the date is shown without it.
+        if entry.event == HistoryEvent.LEG_ASSIGNED and detail.get("valid_from"):
+            label = _("%(label)s from %(date)s") % {"label": label, "date": format_iso(detail["valid_from"])}
+        elif entry.event == HistoryEvent.LEG_ASSIGNMENT_ENDED and detail.get("valid_to"):
+            label = _("%(label)s as of %(date)s") % {"label": label, "date": format_iso(detail["valid_to"])}
         name = legs.get(detail.get("leg_id")) or persons.get(detail.get("person_id"))
         if name:
             label = f"{label}, {name}"
@@ -516,14 +550,17 @@ class TerminateView(StepDialog):
 
 
 class AssignmentDialog(PointDialog):
-    """A dialog that changes an assignment; refusals of ``assignments`` show on the dialog."""
+    """A dialog that changes an assignment; refusals of ``assignments`` show on the dialog (``errors``: the texts)."""
+
+    errors = ASSIGNMENT_ERRORS
 
     def assignment_error(self, form, error, field="valid_from"):
         code = error.code
-        target = None if code not in ("starts_not_after_previous", "end_before_start") else field
+        dated = ("starts_not_after_previous", "end_before_start", "starts_not_after_end", "date_in_past")
+        target = field if code in dated else None
         if code in ("not_a_person", "person_not_active") and "person" in form.fields:
             target = "person"
-        form.add_error(target, ASSIGNMENT_ERRORS.get(code, _("This change is not possible.")))
+        form.add_error(target, self.errors.get(code, _("This change is not possible.")))
         return None
 
 
@@ -653,35 +690,54 @@ class PersonDeleteView(ManagementAccessMixin, View):
 
 
 class LegView(AssignmentDialog):
-    """Assign a LEG or, with a LEG, change it with the move mask; the LEG pages use this dialog too."""
+    """Assign a LEG or, with a LEG, change it with the move mask; the LEG pages use this dialog too. A membership with
+    a last day and nothing planned after it gets the next LEG assigned from a later day (D-144)."""
 
     template_name = "management/metering_points/dialog_leg.html"
+    errors = LEG_MEMBERSHIP_ERRORS
+
+    def state(self):
+        if not hasattr(self, "_state"):
+            self._state = leg_switch.membership(self.point())
+        return self._state
+
+    def current(self):
+        return self.state().current
+
+    def switching(self):
+        """With a LEG that has no last day (or a planned change): the move mask."""
+        return self.current() is not None and not self.state().after_end
 
     def get_submit_label(self, form):
-        return _("Change LEG") if self.current() else _("Assign LEG")
-    def current(self):
-        if not hasattr(self, "_current"):
-            self._current = leg_switch.current_assignment(assignments.LEG, self.point())
-        return self._current
+        return _("Change LEG") if self.switching() else _("Assign LEG")
 
     @property
     def title(self):
-        return _("Change LEG") if self.current() else _("Assign LEG")
+        return _("Change LEG") if self.switching() else _("Assign LEG")
 
     @property
     def form_class(self):
-        return LegSwitchForm if self.current() else LegAssignForm
+        return LegSwitchForm if self.switching() else LegAssignForm
 
     def get_form(self, data=None):
-        if self.current():
+        if self.switching():
             return LegSwitchForm(data, metering_point=self.point(), current_leg_id=self.current().leg_id)
-        return LegAssignForm(data)
+        form = LegAssignForm(data)
+        if self.current() is not None:
+            form.hint = _("The new LEG starts after the last day in %(leg)s (%(date)s).") % {
+                "leg": self.current().leg.name, "date": format_date(self.current().valid_to),
+            }
+        return form
 
     def get_lead(self):
         point = self.point()
         current = self.current()
         if current is None:
             return _("Metering point %(number)s (%(direction)s).") % number_lead(point)
+        if not self.switching():
+            return _("Metering point %(number)s (%(direction)s). The membership in %(leg)s ends on %(date)s.") % {
+                **number_lead(point), "leg": current.leg.name, "date": format_date(current.valid_to),
+            }
         values = {**number_lead(point), "leg": current.leg.name}
         if point.location_id:
             return _("Metering point %(number)s (%(direction)s) at %(location)s changes from %(leg)s to:") % {
@@ -712,12 +768,142 @@ class LegView(AssignmentDialog):
     def save(self, request, form):
         data = form.cleaned_data
         try:
-            leg_switch.switch_leg(
-                self.point(), data["leg"], data["valid_from"], also=list(data.get("also", ())), actor=request.user
-            )
+            if self.switching() or self.current() is None:
+                leg_switch.switch_leg(
+                    self.point(), data["leg"], data["valid_from"], also=list(data.get("also", ())), actor=request.user
+                )
+            else:
+                leg_services.assign_metering_point(data["leg"], self.point(), data["valid_from"], request.user)
         except assignments.AssignmentError as error:
             return self.assignment_error(form, error)
         return self.done(request)
+
+
+class LegMembershipEndView(AssignmentDialog):
+    """"Remove from LEG" (D-144): the membership without an end gets its last day and stays in the history."""
+
+    title = gettext_lazy("Remove from LEG")
+    submit_label = gettext_lazy("Remove from LEG")
+    form_class = LegMembershipEndForm
+    errors = LEG_MEMBERSHIP_ERRORS
+
+    def target(self):
+        state = leg_switch.membership(self.point())
+        return state.current if state.can_end else None
+
+    def applicable(self):
+        return super().applicable() and self.target() is not None
+
+    def get_lead(self):
+        target = self.target()
+        if target is None:
+            return ""
+        return _("Metering point %(number)s (%(direction)s). The membership in %(leg)s ends.") % {
+            **number_lead(self.point()), "leg": target.leg.name,
+        }
+
+    def get_form(self, data=None):
+        target = self.target()
+        return LegMembershipEndForm(data, initial={"assignment": target.pk if target is not None else ""})
+
+    def save(self, request, form):
+        target = self.target()
+        if target is None or form.cleaned_data["assignment"] != str(target.pk):
+            # The page showed another membership than the open one.
+            return self.refuse(form, metering_points.StatusError("wrong_status"))
+        try:
+            assignments.end(assignments.LEG, target, form.cleaned_data["valid_to"], request.user)
+        except assignments.AssignmentError as error:
+            return self.assignment_error(form, error, "valid_to")
+        return self.done(request)
+
+
+class LegWithdrawView(ManagementAccessMixin, View):
+    """A question, then the change: "Take back the end" or "Take back the change" of a LEG membership (D-144). The
+    hidden ``assignment`` is the membership the page showed; another one is refused."""
+
+    title = ""
+
+    def target(self, state):
+        raise NotImplementedError
+
+    def lead(self, point, target):
+        raise NotImplementedError
+
+    def run(self, point, target, request):
+        raise NotImplementedError
+
+    def found(self, pk):
+        point = get_object_or_404(MeteringPoint.objects.select_related("location"), pk=pk)
+        if point.is_archived:
+            raise Http404
+        return point, self.target(leg_switch.membership(point))
+
+    def get(self, request, pk):
+        point, target = self.found(pk)
+        if target is None:
+            raise Http404
+        return render(
+            request,
+            "management/dialog_form.html",
+            {
+                "page_title": self.title,
+                "dialog_lead": self.lead(point, target),
+                "dialog_hint": _("This is recorded in the history."),
+                "submit_label": self.title,
+                "back_url": return_url(request, reverse("management:metering_points_detail", args=[pk])),
+                "form": None,
+                "hidden_values": [("assignment", target.pk)],
+            },
+        )
+
+    def post(self, request, pk):
+        point, target = self.found(pk)
+        back = return_url(request, reverse("management:metering_points_detail", args=[pk]))
+        if target is None or request.POST.get("assignment") != str(target.pk):
+            messages.error(request, STATUS_ERRORS["wrong_status"])
+            return redirect(back)
+        try:
+            self.run(point, target, request)
+        except assignments.AssignmentError as error:
+            messages.error(request, LEG_MEMBERSHIP_ERRORS.get(error.code, _("This change is not possible.")))
+            return redirect(back)
+        messages.success(request, _("Saved."))
+        return redirect(back)
+
+
+class LegEndWithdrawView(LegWithdrawView):
+    """"Take back the end": the membership runs on without an end (only before its last day)."""
+
+    title = gettext_lazy("Take back the end")
+
+    def target(self, state):
+        return state.current if state.can_withdraw_end else None
+
+    def lead(self, point, target):
+        return _("Metering point %(number)s (%(direction)s). The membership in %(leg)s no longer ends on %(date)s.") % {
+            **number_lead(point), "leg": target.leg.name, "date": format_date(target.valid_to),
+        }
+
+    def run(self, point, target, request):
+        assignments.withdraw_leg_end(target, request.user)
+
+
+class LegSwitchWithdrawView(LegWithdrawView):
+    """"Take back the change": the planned membership of another LEG is deleted (only before its first day)."""
+
+    title = gettext_lazy("Take back the change")
+
+    def target(self, state):
+        return state.planned if state.can_withdraw_switch else None
+
+    def lead(self, point, target):
+        return _("Metering point %(number)s (%(direction)s). The change to %(leg)s from %(date)s is taken back.") % {
+            **number_lead(point), "leg": target.leg.name, "date": format_date(target.valid_from),
+        }
+
+    def run(self, point, target, request):
+        leg_switch.withdraw_switch(point, target.pk, request.user)
 
 
 def person_names(points):

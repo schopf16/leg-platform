@@ -31,7 +31,7 @@ discount tier is a dot and a word. The button "Print" (a desktop only) is in the
         <tbody>
           {% for entry in entries %}
             <tr>
-              <td><div class="mgmt-leg-name mgmt-cut" title="{{ entry.leg.name }}"><a class="mgmt-row-link" href="{{ entry.detail_url }}">{{ entry.leg.name }}</a></div></td>
+              <td><div class="mgmt-leg-name mgmt-cut" title="{{ entry.leg.name }}"><a class="mgmt-row-link" href="{{ entry.detail_url }}">{{ entry.leg.name }}</a></div>{% if entry.last_day %}<span class="mgmt-cell-sub tnum">{{ entry.last_day }}</span>{% endif %}</td>
               <td>{% if entry.quota_text %}<span class="tnum mgmt-quota">{{ entry.quota_text }}</span>{% if entry.quota_problem %}{% include "management/_warning.html" with text=entry.quota_problem %}{% endif %}{% else %}<span class="mgmt-muted">–</span>{% endif %}</td>
               <td>{% if entry.summary.ratio %}<span class="tnum">{{ entry.summary.ratio }}</span>{% if entry.ratio_problem %}{% include "management/_warning.html" with text=entry.ratio_problem %}{% endif %}{% else %}<span class="mgmt-muted">–</span>{% endif %}</td>
               <td>{% if entry.has_tier %}{% include "management/_status.html" with tone=entry.tier_tone label=entry.tier_label %}{% else %}<span class="mgmt-muted">–</span>{% endif %}</td>
@@ -54,6 +54,7 @@ discount tier is a dot and a word. The button "Print" (a desktop only) is in the
             <div class="mgmt-fact"><dt>{% translate "Consumers : producers" %}</dt><dd class="tnum">{% if entry.summary.ratio %}{{ entry.summary.ratio }}{% else %}–{% endif %}</dd></div>
             <div class="mgmt-fact"><dt>{% translate "Discount tier" %}</dt><dd>{% if entry.has_tier %}{% include "management/_status.html" with tone=entry.tier_tone label=entry.tier_label %}{% else %}–{% endif %}</dd></div>
             <div class="mgmt-fact"><dt>{% translate "Metering points" %}</dt><dd class="tnum">{{ entry.summary.metering_points }}</dd></div>
+            {% if entry.last_day %}<div class="mgmt-fact"><dt>{% translate "Last day" %}</dt><dd class="tnum">{{ entry.leg.valid_to|date:"d.m.Y" }}</dd></div>{% endif %}
           </dl>
         </article>
       {% empty %}

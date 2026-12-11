@@ -1,13 +1,15 @@
-"""Creating, changing, archiving and deleting a LEG (D-080).
+"""Creating, changing, ending, archiving and deleting a LEG (D-080, D-144).
 
 Every change is one transaction with its history entry (old/new quota and changed field names, never remark
 text). The name is unique ignoring case and accents, stored with collapsed white space; a quota needs its
-date; a LEG is deleted only if no metering point was ever assigned to it, otherwise archived.
+date; a LEG is deleted only if no metering point was ever assigned to it, otherwise it is ended and, after its
+last day, archived (D-144).
 """
 
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from leg_platform.community import addressing, archived, assignments, history, legs
@@ -23,6 +25,17 @@ class DuplicateName(Exception):
 
 class NotDeletable(Exception):
     """A metering point was assigned to the LEG at some time: it is archived, not deleted."""
+
+
+class LegEndError(Exception):
+    """Ending, taking back the end or archiving refused (D-144); ``code``: ``already_ended``, ``members_after_end``
+    (a membership starts after the last day), ``date_in_past`` (the last day lies before today), ``members_open`` (memberships run past the day and the box was not
+    ticked), ``members_changed`` (other memberships than the dialog showed), ``end_not_withdrawable`` (no end, or
+    its day is reached), ``not_ended`` (archiving before the day after the last day)."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
 
 
 def normalise_name(name):
@@ -114,9 +127,18 @@ def update_master_data(leg, name, remark, actor=None):
     return fresh
 
 
-def set_archived(leg, archived, actor=None):
+def may_archive(leg, today=None):
+    """A LEG is archived only after its last day, or when no metering point was ever assigned to it (D-144)."""
+    today = today or timezone.localdate()
+    return (leg.valid_to is not None and leg.valid_to < today) or can_delete(leg)
+
+
+def set_archived(leg, archived, actor=None, today=None):
+    """Archive or restore; archiving raises ``LegEndError("not_ended")`` unless ``may_archive``."""
     with transaction.atomic():
         fresh = Leg.objects.select_for_update().get(pk=leg.pk)
+        if archived and not fresh.is_archived and not may_archive(fresh, today):
+            raise LegEndError("not_ended")
         if fresh.is_archived != archived:
             fresh.is_archived = archived
             fresh.save(update_fields=["is_archived", "updated_at"])
@@ -130,18 +152,26 @@ def can_delete(leg):
 
 
 def assign_metering_point(leg, metering_point, valid_from, actor=None, today=None):
-    """Assign a metering point that has no LEG (none in force and none planned) to the LEG from ``valid_from``
-    (the LEG page, D-095). Locks the LEG, then the point (the order of ``assignments.assign``); refuses an archived
-    LEG, an archived point and a point that has a LEG meanwhile (``AssignmentError``: ``leg_archived``,
-    ``point_archived``, ``already_has_leg``; ``leg_missing`` and ``point_missing`` when one was deleted meanwhile, L-7).
-    A move from another LEG is ``leg_switch.switch_leg``."""
+    """Assign a metering point that has no LEG membership without an end (none in force, none planned) to the LEG from
+    ``valid_from`` (the LEG page, D-095). A membership with a last day may still run: the new one then starts after
+    that day, a gap is allowed (D-144). Locks the LEG, then the point (the order of ``assignments.assign``); refuses
+    an archived or ended LEG, an archived point and a point that has a LEG meanwhile (``AssignmentError``:
+    ``leg_archived``, ``leg_ended``, ``point_archived``, ``already_has_leg``, ``starts_not_after_end``,
+    ``date_in_past`` (the first day is today or later, owner 2026-12-11);
+    ``leg_missing`` and ``point_missing`` when one was deleted meanwhile, L-7). A move from another LEG is
+    ``leg_switch.switch_leg``."""
     today = today or timezone.localdate()
+    if valid_from < today:
+        raise assignments.AssignmentError("date_in_past")
     with transaction.atomic():
         try:
-            if Leg.objects.select_for_update().get(pk=leg.pk).is_archived:
-                raise assignments.AssignmentError("leg_archived")
+            locked_leg = Leg.objects.select_for_update().get(pk=leg.pk)
         except Leg.DoesNotExist:
             raise assignments.AssignmentError("leg_missing") from None
+        if locked_leg.is_archived:
+            raise assignments.AssignmentError("leg_archived")
+        if locked_leg.valid_to is not None:
+            raise assignments.AssignmentError("leg_ended")
         try:
             point = MeteringPoint.objects.select_for_update().get(pk=metering_point.pk)
         except MeteringPoint.DoesNotExist:
@@ -149,9 +179,87 @@ def assign_metering_point(leg, metering_point, valid_from, actor=None, today=Non
             raise assignments.AssignmentError("point_missing") from None
         if point.is_archived:
             raise assignments.AssignmentError("point_archived")
-        if LegAssignment.objects.not_ended(today).filter(metering_point=point).exists():
+        running = list(LegAssignment.objects.not_ended(today).filter(metering_point=point))
+        if any(assignment.valid_to is None for assignment in running):
             raise assignments.AssignmentError("already_has_leg")
+        if running and valid_from <= max(assignment.valid_to for assignment in running):
+            raise assignments.AssignmentError("starts_not_after_end")
         return assignments.assign(assignments.LEG, point, leg, valid_from, actor, today)
+
+
+def open_memberships(leg, valid_to):
+    """The memberships of the LEG that start on or before ``valid_to`` and run past it (no end or a later end)."""
+    return LegAssignment.objects.filter(leg=leg, valid_from__lte=valid_to).filter(
+        Q(valid_to__isnull=True) | Q(valid_to__gt=valid_to)
+    )
+
+
+def late_memberships(leg, valid_to):
+    """The memberships of the LEG that start after ``valid_to`` (they refuse that day as the last one)."""
+    return LegAssignment.objects.filter(leg=leg, valid_from__gt=valid_to)
+
+
+def listed_memberships(leg, today=None):
+    """The memberships of the LEG that have not ended today (in force or planned, with or without a last day): the
+    list of the dialog "End LEG" and the set its posted list is compared with (D-144)."""
+    today = today or timezone.localdate()
+    return LegAssignment.objects.not_ended(today).filter(leg=leg)
+
+
+def end_leg(leg, valid_to, end_members=False, expected_points=None, actor=None, today=None):
+    """Give the LEG its last day ``valid_to`` (D-144). Every membership must end on or before it: with
+    ``end_members`` the ones that run past it end on that day in the same transaction; the others (a planned end on or
+    before the day, a planned change to another LEG) stay as they are. ``expected_points``: the ids of the metering
+    points the dialog listed (``listed_memberships``); another set is refused. Locks the LEG, then the listed metering
+    points in ascending id order, then the memberships. Raises ``Archived`` or ``LegEndError``."""
+    today = today or timezone.localdate()
+    with transaction.atomic():
+        fresh = Leg.objects.select_for_update().get(pk=leg.pk)
+        archived.ensure_open(fresh, archived.LEG)
+        if fresh.valid_to is not None:
+            raise LegEndError("already_ended")
+        # No past dates (owner 2026-12-08): the last day is today or later.
+        if valid_to < today:
+            raise LegEndError("date_in_past")
+        if late_memberships(fresh, valid_to).exists():
+            raise LegEndError("members_after_end")
+        # A change of LEG or an end of a member locks only its point: read the memberships again under the point locks.
+        listed = set(listed_memberships(fresh, today).values_list("metering_point_id", flat=True))
+        # Only the listed points are locked; a posted id is compared, never locked (L-1).
+        list(MeteringPoint.objects.select_for_update().filter(pk__in=sorted(listed)).order_by("pk"))
+        found = set(listed_memberships(fresh, today).values_list("metering_point_id", flat=True))
+        if found != listed or (expected_points is not None and set(expected_points) != found):
+            raise LegEndError("members_changed")
+        rows = list(open_memberships(fresh, valid_to).select_for_update().order_by("metering_point_id", "pk"))
+        if rows and not end_members:
+            raise LegEndError("members_open")
+        for row in rows:
+            row.valid_to = valid_to
+            row.save(update_fields=["valid_to", "updated_at"])
+            history.record(
+                ("metering_point", row.metering_point_id), HistoryEvent.LEG_ASSIGNMENT_ENDED, actor,
+                {"leg_id": fresh.pk, "valid_to": valid_to.isoformat()},
+            )
+        fresh.valid_to = valid_to
+        fresh.save(update_fields=["valid_to", "updated_at"])
+        history.record(fresh, HistoryEvent.LEG_ENDED, actor, {"valid_to": valid_to.isoformat(), "members_ended": len(rows)})
+    return fresh
+
+
+def withdraw_end(leg, actor=None, today=None):
+    """Take back the last day of the LEG while it lies in the future (D-144). The memberships ended with it stay
+    ended. Raises ``Archived`` or ``LegEndError("end_not_withdrawable")``."""
+    today = today or timezone.localdate()
+    with transaction.atomic():
+        fresh = Leg.objects.select_for_update().get(pk=leg.pk)
+        archived.ensure_open(fresh, archived.LEG)
+        if fresh.valid_to is None or fresh.valid_to <= today:
+            raise LegEndError("end_not_withdrawable")
+        detail = {"valid_to": fresh.valid_to.isoformat()}
+        fresh.valid_to = None
+        fresh.save(update_fields=["valid_to", "updated_at"])
+        history.record(fresh, HistoryEvent.LEG_END_WITHDRAWN, actor, detail)
+    return fresh
 
 
 def delete(leg):
@@ -166,6 +274,7 @@ def delete(leg):
 
 
 __all__ = [
-    "Archived", "DuplicateName", "NotDeletable", "assign_metering_point", "can_delete", "create_leg", "delete",
-    "name_in_use", "normalise_name", "set_archived", "update_master_data", "update_quota",
+    "Archived", "DuplicateName", "LegEndError", "NotDeletable", "assign_metering_point", "can_delete", "create_leg",
+    "delete", "end_leg", "late_memberships", "listed_memberships", "may_archive", "name_in_use", "normalise_name", "open_memberships",
+    "set_archived", "update_master_data", "update_quota", "withdraw_end",
 ]
