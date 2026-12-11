@@ -36,7 +36,7 @@ TABLE_SIZES = "leg_platform.addresses.housekeeping._table_sizes"
 
 
 class DumpStatusFile:
-    """A temporary dump status file (the fake of ``/var/lib/leg-platform/housekeeping-backup.json``)."""
+    """A temporary dump status file (the fake of ``/var/lib/leg-platform-backup/housekeeping-backup.json``)."""
 
     def __init__(self, test):
         directory = tempfile.TemporaryDirectory()

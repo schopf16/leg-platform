@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_ALIAS = "default"
 # The status file of the housekeeping dump, written by the root unit (docs/DEPLOYMENT.md, section 12.5). Read only:
 # the web service user cannot read the backup directory itself.
-BACKUP_STATUS_PATH = Path("/var/lib/leg-platform/housekeeping-backup.json")
+BACKUP_STATUS_PATH = Path("/var/lib/leg-platform-backup/housekeeping-backup.json")
 BACKUP_MAX_AGE = timedelta(hours=2)
 BACKUP_STATUS_MAX_BYTES = 4096
 # A backup time more than this in the future is not trusted (clock skew tolerance).
