@@ -255,6 +255,36 @@ def send_security_lock(address, cause, actor=None):
     _deliver(address, subject, body)
 
 
+def send_security_update(address, result, step, package, installed, target, advisories):
+    """The result of the automatic patch update (D-145): what, why, result. Package, versions and advisory IDs only."""
+    with translation.override(settings.LANGUAGE_CODE):
+        results = {
+            "succeeded": gettext("The update was installed; the portal runs with it."),
+            "installed-locked": gettext(
+                "The update was installed; the portal stays locked until you run sudo leg-unlock on the server."
+            ),
+            "failed": gettext("The update failed at the step %(step)s. Nothing was changed; the old version runs."),
+            "rolled-back": gettext(
+                "The new version did not answer. The old version was put back and runs; the vulnerability is open."
+            ),
+            "rollback-failed": gettext(
+                "The new version did not answer and the old version could not be started again. Sign in to the "
+                "server now (runbook docs/DEPLOYMENT.md, section 12.7)."
+            ),
+        }
+        if result in ("succeeded", "installed-locked"):
+            subject = gettext("Security update installed: %(package)s") % {"package": package}
+        else:
+            subject = gettext("Security update failed: %(package)s") % {"package": package}
+        body = "\n\n".join([
+            gettext("What: %(package)s %(installed)s to %(target)s (patch release of the same line).") % {
+                "package": package, "installed": installed, "target": target},
+            gettext("Why: %(advisories)s (severe).") % {"advisories": ", ".join(advisories)},
+            gettext("Result: %(result)s") % {"result": results[result] % {"step": step or "-"}},
+        ])
+    _deliver(address, subject, body)
+
+
 def graph_test_message(address, sender_address):
     """The test email of the Microsoft Graph configuration (D-006), without a secret; sent by the administration with GraphEmailBackend."""
     with translation.override(settings.LANGUAGE_CODE):

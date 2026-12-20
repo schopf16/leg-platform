@@ -22,7 +22,9 @@ import ssl
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from email.parser import HeaderParser
 from importlib import metadata
+from pathlib import Path
 
 from leg_platform.vulnerabilities import cvss
 
@@ -74,10 +76,7 @@ def installed_packages(paths=None):
     """{normalized name: version} of the distributions on ``paths`` (default: the running interpreter), without this
     project. Names and versions are checked against strict patterns; anything else is left out."""
     found = {}
-    distributions = metadata.distributions(path=paths) if paths is not None else metadata.distributions()
-    for distribution in distributions:
-        name = distribution.metadata.get("Name") if distribution.metadata else None
-        version = distribution.version
+    for name, version in _distributions(paths):
         if not name or not version:
             continue
         name = normalize_name(name)
@@ -85,6 +84,25 @@ def installed_packages(paths=None):
             continue
         found.setdefault(name, version)
     return dict(sorted(found.items()))
+
+
+def _distributions(paths):
+    """(name, version) pairs. For the running interpreter ``importlib.metadata``; for named folders (the venv the root
+    tools inspect) the ``METADATA`` headers of each ``*.dist-info`` are read directly: ``importlib.metadata`` caches the
+    listing of a folder by its modification time, which can be stale right after an installation into it."""
+    if paths is None:
+        for distribution in metadata.distributions():
+            meta = distribution.metadata
+            yield (meta.get("Name") if meta else None), (meta.get("Version") if meta else None)
+        return
+    for folder in paths:
+        for info in sorted(Path(folder).glob("*.dist-info")):
+            try:
+                with open(info / "METADATA", encoding="utf-8") as handle:
+                    headers = HeaderParser().parse(handle, headersonly=True)
+            except (OSError, UnicodeDecodeError):
+                continue
+            yield headers.get("Name"), headers.get("Version")
 
 
 @dataclass(frozen=True)

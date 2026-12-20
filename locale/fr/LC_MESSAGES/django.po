@@ -11017,3 +11017,40 @@ msgstr "L'e-mail n'a pas pu être envoyé. Le portail est verrouillé malgré to
 
 msgid "To unlock: install the update on the server, then run sudo leg-unlock."
 msgstr "Pour déverrouiller : installez la mise à jour sur le serveur, puis exécutez sudo leg-unlock."
+
+# The automatic patch update (D-145)
+msgid "Automatic security update installed"
+msgstr "Mise à jour de sécurité automatique installée"
+
+msgid "Automatic security update failed"
+msgstr "Échec de la mise à jour de sécurité automatique"
+
+msgid "The update was installed; the portal runs with it."
+msgstr "La mise à jour a été installée ; le portail fonctionne avec elle."
+
+msgid "The update was installed; the portal stays locked until you run sudo leg-unlock on the server."
+msgstr "La mise à jour a été installée ; le portail reste verrouillé jusqu'à ce que vous exécutiez sudo leg-unlock sur le serveur."
+
+msgid "The update failed at the step %(step)s. Nothing was changed; the old version runs."
+msgstr "La mise à jour a échoué à l'étape %(step)s. Rien n'a été modifié ; l'ancienne version fonctionne."
+
+msgid "The new version did not answer. The old version was put back and runs; the vulnerability is open."
+msgstr "La nouvelle version n'a pas répondu. L'ancienne version a été remise en place et fonctionne ; la faille reste ouverte."
+
+msgid "The new version did not answer and the old version could not be started again. Sign in to the server now (runbook docs/DEPLOYMENT.md, section 12.7)."
+msgstr "La nouvelle version n'a pas répondu et l'ancienne version n'a pas pu être redémarrée. Connectez-vous maintenant au serveur (guide docs/DEPLOYMENT.md, section 12.7)."
+
+msgid "Security update installed: %(package)s"
+msgstr "Mise à jour de sécurité installée : %(package)s"
+
+msgid "Security update failed: %(package)s"
+msgstr "Échec de la mise à jour de sécurité : %(package)s"
+
+msgid "What: %(package)s %(installed)s to %(target)s (patch release of the same line)."
+msgstr "Quoi : %(package)s %(installed)s vers %(target)s (version corrective de la même ligne)."
+
+msgid "Why: %(advisories)s (severe)."
+msgstr "Pourquoi : %(advisories)s (grave)."
+
+msgid "Result: %(result)s"
+msgstr "Résultat : %(result)s"
