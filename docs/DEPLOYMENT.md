@@ -1654,8 +1654,6 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ### 12.7 Automatic patch update with rollback (D-145, stage 1)
 
-**Enable only after the owner's decision on F-15 is recorded** (automatic installation from PyPI without hash pinning, like F-3). Until then a severe advisory with a fix in the same release line is mailed and installed by hand (12.6, unlock step 1).
-
 `leg-security-update.timer` runs `scripts/server/security_update.py` as root every hour. It asks OSV.dev itself for the packages of `/opt/leg-platform/venv` (their metadata, read by the system Python) and never reads anything the application wrote. For a package whose every severe advisory has a fix in the same release line it installs exactly that fixed version (the highest of the advisories' fixes; asked again at OSV.dev), nothing else:
 
 1. `cp -a /opt/leg-platform/venv /opt/leg-platform/venv.new`; `venv.new/bin/python -I -m pip install --isolated --no-deps --only-binary=:all: --no-cache-dir <package>==<version>`; `pip check`; the version read back from the metadata.
@@ -1667,7 +1665,7 @@ sudo nginx -t && sudo systemctl reload nginx
 5. While the portal is locked (12.6) steps 1 to 3 run without stopping or starting any service; `leg-unlock` starts them afterwards.
 6. One mail (what, why, result) and one security event (`security_update_succeeded` or `security_update_failed`) per package through `leg-manage web security_update_report`. Each target is tried once (`/var/lib/leg-security-update/attempts.json`); delete its line there (as root) to try again.
 
-Installation (after 12.6):
+Installation (after 12.6; installs immediately, no waiting time after a release, and without hash pinning: accepted risk, D-145):
 
 ```bash
 sudo tee /etc/systemd/system/leg-security-update.service >/dev/null <<'UNIT'
@@ -1772,7 +1770,6 @@ No secret values. Contents:
 * **F-11 (UNVERIFIED until V4d ran on stage):** the start lock of web, mail, scheduled tasks and importer with its growing restart delay (8.1, D-076).
 * **F-12 (UNVERIFIED until V70 to V75 ran on stage):** the lock of the portal (12.6, D-145): `leg-lock.path` and `leg-lock.service` with their hardening (in particular `systemctl` and `systemd-run` from a unit with `PrivateNetwork=yes`, `NoNewPrivileges=yes` and only `CAP_DAC_OVERRIDE`), `ConditionPathExists=!` across a reboot and `needrestart`, the nginx `if`/`error_page` maintenance page, `leg-unlock`.
 * **F-13 (accepted by design, D-145):** the service user can ask for the lock (kill switch and automatic lock). A compromised web process can therefore stop the portal (denial of service), never unlock it or start anything else.
-* **F-15 (owner decision before 12.7 is enabled, D-145):** the automatic patch update installs a wheel from PyPI without hash pinning (as F-3 for every installation), without a human looking at it. Limits: only the package named by a severe advisory, exactly the fixed version of the advisory within the same release line, wheel only (`--only-binary=:all:`), no dependency (`--no-deps`), re-asked at OSV.dev, checks and rollback. A malicious release with that exact version number would be installed. Options: accept; require a delay after the release; keep it off (manual updates).
 * **F-14 (residual, D-145):** the check depends on the data of OSV.dev: an advisory without a CVSS vector, or with a vector lower than the truth, is not severe; a false alarm is accepted only at the unlock (`--accept-advisory`).
 * The security-relevant parts (hardening, proxy headers, secrets handling) are reviewed by the `security-reviewer` and by a human before use (D-019, D-074).
 
