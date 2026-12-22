@@ -583,6 +583,78 @@ class NavigationPerRoleTests(TestCase):
         ("addresses_servicemunicipality_changelist", (), 403),
     )
 
+    def test_the_closed_pages_refuse_a_get_and_a_post_to_a_staff_account_with_some_rights(self):
+        # The matrix: every page that the navigation of this role does not offer answers 403 to the GET and to the POST
+        # (the status of the first request, not of a redirect), and a POST changes nothing.
+        before = (Group.objects.count(), LogNotificationSettings.objects.count(), User.objects.filter(is_superuser=True).count())
+        client = client_of(self.some)
+        for name, args, status in self.CLOSED:
+            url = reverse(f"admin:{name}", args=args)
+            with self.subTest(page=name, method="GET"):
+                self.assertEqual(client.get(url).status_code, status)
+            with self.subTest(page=name, method="POST"):
+                self.assertEqual(client.post(url, {"name": "Not allowed", "confirm": "on"}).status_code, status)
+        self.assertEqual(
+            before, (Group.objects.count(), LogNotificationSettings.objects.count(), User.objects.filter(is_superuser=True).count())
+        )
+
+    def test_a_customer_and_a_visitor_are_sent_to_the_login_from_every_page_of_the_administration(self):
+        # The role "customer" (an account without access to the administration) and a visitor: GET and POST of every closed page,
+        # the start page, and the pages of the navigation answer 302 to the login, never a page and never a 403 with content.
+        urls = [INDEX, reverse("admin:accounts_user_changelist"), reverse("admin:accounts_emailtext_changelist")]
+        urls += [reverse(f"admin:{name}", args=args) for name, args, _status in self.CLOSED]
+        urls.append(reverse("admin:accounts_user_reset_second_factor", args=(self.customer.pk,)))
+        for label, client in (("customer", client_of(self.customer)), ("visitor", Client())):
+            for url in urls:
+                with self.subTest(role=label, url=url):
+                    for method in (client.get, client.post):
+                        response = method(url)
+                        self.assertEqual(response.status_code, 302)
+                        self.assertTrue(urlsplit(response["Location"]).path.endswith("/login/"), response["Location"])
+        self.assertEqual(User.objects.filter(is_superuser=True).count(), 1)
+
+    def test_the_recovery_page_for_a_staff_account_without_rights_shows_only_name_and_number(self):
+        # D-106 (owner decision 2026-10-22): an active staff account without any right may start the recovery of a sign-in
+        # method, and sees of the account only its name and customer number: no e-mail address, no right, no history, no field.
+        target = create_active_user("recovery.target@example.org", first_name="Rita", last_name="Recovery")
+        client = client_of(self.nothing)
+        for account in (target, self.administrator):
+            with self.subTest(account=account.pk):
+                response = client.get(reverse("admin:accounts_user_change", args=(account.pk,)))
+                html = response.content.decode()
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(account.customer_number_display, html)
+                self.assertIn(account.display_name, html)
+                self.assertIn(reverse("admin:accounts_user_reset_second_factor", args=(account.pk,)), html)
+                self.assertNotIn(account.email, html)
+                for hidden in (
+                    "Systemadministrator", "Zugang zur Verwaltung", "Berechtigungen", "Gruppen", "Änderungsverlauf", "/history/",
+                    "<fieldset", 'name="is_', "Aufbewahrungspflicht", "Hat alle Berechtigungen",
+                ):
+                    self.assertNotIn(hidden, html)
+                self.assertEqual(html.count("<form"), 1)  # the log out button of the header only
+                self.assertEqual(html.count("<h1"), 1)
+                self.assertIsNone(sidebar_of(html))  # nothing to navigate to
+        self.assertEqual(client.get(reverse("admin:accounts_user_change", args=(2**31 - 1,))).status_code, 404)
+
+    def test_the_recovery_page_for_a_staff_account_without_rights_cannot_change_anything(self):
+        target = create_active_user("recovery.unchanged@example.org", first_name="Ute", last_name="Unchanged")
+        client = client_of(self.nothing)
+        change = reverse("admin:accounts_user_change", args=(target.pk,))
+        for method in (client.post, client.put, client.patch, client.delete):
+            with self.subTest(method=method.__name__):
+                self.assertEqual(method(change).status_code, 403)
+        self.assertEqual(client.post(change, {"first_name": "Changed", "is_superuser": "on", "is_staff": "on"}).status_code, 403)
+        # No other page of the account is open to this account: the history, the lifecycle actions, the deletion.
+        self.assertEqual(client.get(reverse("admin:accounts_user_history", args=(target.pk,))).status_code, 403)
+        for operation in ("block", "delete", "end_sessions"):
+            lifecycle = reverse("admin:accounts_user_lifecycle", args=(target.pk, operation))
+            self.assertEqual(client.get(lifecycle).status_code, 403)
+            self.assertEqual(client.post(lifecycle, {"confirm": "on"}).status_code, 403)
+        self.assertEqual(client.get(reverse("admin:accounts_user_delete", args=(target.pk,))).status_code, 403)
+        refreshed = User.objects.get(pk=target.pk)
+        self.assertEqual((refreshed.first_name, refreshed.is_staff, refreshed.is_superuser, refreshed.status), ("Ute", False, False, target.status))
+
     def test_the_pages_that_the_navigation_does_not_offer_are_closed_with_a_concrete_status(self):
         for user in (self.some, self.nothing):
             client = client_of(user)
