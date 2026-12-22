@@ -9,7 +9,7 @@ from urllib.parse import quote, urlsplit
 
 from django.conf import settings
 from django.contrib import admin
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings, tag
 from django.urls import reverse
 from django.utils import translation
@@ -172,6 +172,7 @@ class FrameOnEveryPageTests(TestCase):
         cls.administrator = create_active_user("frame.admin@example.org")
         cls.administrator.set_privileges(is_staff=True, is_superuser=True)
         cls.member = create_active_user("frame.member@example.org")
+        cls.group = Group.objects.create(name="Frame test group")
 
     def urls(self):
         return (
@@ -183,6 +184,8 @@ class FrameOnEveryPageTests(TestCase):
             reverse("admin:accounts_user_reset_second_factor", args=(self.member.pk,)),
             reverse("admin:auth_group_changelist"),
             reverse("admin:auth_group_add"),
+            reverse("admin:auth_group_change", args=(self.group.pk,)),
+            reverse("admin:auth_group_delete", args=(self.group.pk,)),
             reverse("admin:accounts_emailtext_changelist"),
             reverse("admin:accounts_portalsettings_change", args=(1,)),
             reverse("admin:accounts_securityevent_changelist"),
