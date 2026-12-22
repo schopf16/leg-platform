@@ -421,6 +421,9 @@ msgstr "Attività nascoste"
 msgid "Access and rights"
 msgstr "Accesso e diritti"
 
+msgid "List of results"
+msgstr "Elenco dei risultati"
+
 msgid "I confirm this account change."
 msgstr "Confermo questa modifica dell'account."
 

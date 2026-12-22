@@ -450,7 +450,7 @@ ul.messagelist {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 
 /* Two columns below 1280 px: the long group "Management data" takes two rows, so that the group after it sits next to it
@@ -658,25 +658,64 @@ ul.messagelist {
     overflow-wrap: anywhere;
   }
 
-  /* The three yes/no columns of the account list have long headers and cells with one icon: their headers stand upright (the
-     text is read from the bottom up), so that the columns are as narrow as their icons. The header is still a sort link. */
+  /* The three yes/no columns of the account list have long headers (and cells with one small icon): the header is written
+     horizontally and wraps at a syllable (the page language is set, so that the browser hyphenates), the column is no wider
+     than its header's longest syllable, and the cell is centred under it. The header stays a sort link. */
   .model-user #changelist #result_list thead th.column-retention_obligation,
   .model-user #changelist #result_list thead th.column-is_staff,
   .model-user #changelist #result_list thead th.column-is_superuser {
     width: 1%;
-    text-align: center;
     vertical-align: bottom;
   }
 
-  .model-user #changelist #result_list thead th.column-retention_obligation .text a,
-  .model-user #changelist #result_list thead th.column-is_staff .text a,
-  .model-user #changelist #result_list thead th.column-is_superuser .text a {
-    display: inline-block;
-    padding: 8px 0;
-    white-space: nowrap;
-    writing-mode: vertical-rl;
-    transform: rotate(180deg);
+  .model-user #changelist #result_list td.field-retention_obligation,
+  .model-user #changelist #result_list td.field-is_staff,
+  .model-user #changelist #result_list td.field-is_superuser {
+    text-align: center;
   }
+}
+
+/* If the columns of a list do not fit even so (a long word of a translation), the table scrolls inside its own box (Django's
+   own rule); the box is a named region with a tabindex (templates/admin/change_list_results.html), so that it can be scrolled
+   without a mouse, and its focus is seen. */
+#changelist .results {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+#changelist .results:focus-visible {
+  outline: 3px solid var(--portal-focus);
+  outline-offset: -3px;
+}
+
+/* A yes/no value (D-150): a check mark for "yes", a quiet dash for "no" - a "no" is a normal value, not a failure, so it is not
+   red (docs/DESIGN.md section 3.5: red only for a real problem). Django prints the value as an image with the text as its
+   alternative text; the image stays (a screen reader reads its text) but is drawn through a mask of the own icon in the
+   colour of the text tokens, dark mode included. The image is made as wide as its padding, so that it paints nothing itself. */
+img[src$="/icon-yes.svg"],
+img[src$="/icon-no.svg"] {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  padding-left: 16px;
+  overflow: hidden;
+  vertical-align: -3px;
+  -webkit-mask: center / 16px 16px no-repeat;
+  mask: center / 16px 16px no-repeat;
+  background-color: currentColor;
+}
+
+img[src$="/icon-yes.svg"] {
+  color: var(--status-ok);
+  -webkit-mask-image: url("../img/admin-yes.svg");
+  mask-image: url("../img/admin-yes.svg");
+}
+
+img[src$="/icon-no.svg"] {
+  color: var(--status-muted);
+  -webkit-mask-image: url("../img/admin-no.svg");
+  mask-image: url("../img/admin-no.svg");
 }
 
 /* ---- Forms: a readable width; the label at the left of its field, the field's own help and errors under each other next to it;
@@ -751,6 +790,32 @@ ul.messagelist {
 .change-form .submit-row {
   margin: 0 0 20px;
   border-radius: 8px;
+}
+
+/* Wide windows (1700 px and more): the titled groups of the account form and of the portal settings stand in two columns, filled
+   from the top of the first to the top of the second (the order of the document is the order on the screen); the error note,
+   the actions of the page and the save row span both. Every group stays whole. The width of one field is not widened. */
+@media (min-width: 1700px) {
+  .model-user.change-form #content-main,
+  .model-portalsettings.change-form #content-main {
+    max-width: 104rem;
+  }
+
+  .model-user.change-form #content-main form > div,
+  .model-portalsettings.change-form #content-main form > div {
+    column-count: 2;
+    column-gap: 24px;
+  }
+
+  .model-user.change-form #content-main form > div > fieldset.module,
+  .model-portalsettings.change-form #content-main form > div > fieldset.module {
+    break-inside: avoid;
+  }
+
+  .model-user.change-form #content-main form > div > :not(fieldset),
+  .model-portalsettings.change-form #content-main form > div > :not(fieldset) {
+    column-span: all;
+  }
 }
 
 li,
@@ -835,12 +900,14 @@ fieldset .description,
   list-style: none;
 }
 
+/* An entry of the first steps: the entry (a link) first, its status (the dot and the word) right next to it, in a column of its own. */
 .portal-steps li {
   display: grid;
-  grid-template-columns: 18em minmax(0, 1fr);
+  grid-template-columns: minmax(12em, 18em) minmax(0, 1fr);
   align-items: baseline;
   gap: 12px;
   padding: 4px 0;
+  border-bottom: 1px solid var(--hairline-color);
 }
 
 .portal-state {
@@ -871,14 +938,39 @@ input.portal-colour {
   min-height: 32px;
 }
 
+/* The swatch of a colour field (made by static/js/portal-preview.js, after the field): a square with a clear border in both modes,
+   right next to the field, then the contrast text; the field and the text carry the value, the colour is never the only sign. */
 .portal-swatch {
   display: inline-block;
-  width: 24px;
-  height: 24px;
-  margin: 0 8px;
-  border: 1px solid var(--hairline-color, #ccc);
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border: 2px solid var(--body-fg);
   border-radius: 4px;
+  background-clip: padding-box;
   vertical-align: middle;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) {
+  grid-template-columns: 13rem 9em 28px minmax(0, 1fr);
+  align-items: center;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) > :not(label) {
+  grid-column: 2 / -1;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) > input.portal-colour {
+  grid-column: 2;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) > .portal-swatch {
+  grid-column: 3;
+}
+
+.change-form .form-row:not(.form-multiline) > .flex-container:has(> input.portal-colour) > .portal-contrast {
+  grid-column: 4;
 }
 
 .portal-contrast {

@@ -442,6 +442,9 @@ msgstr "Tâches masquées"
 msgid "Access and rights"
 msgstr "Accès et droits"
 
+msgid "List of results"
+msgstr "Liste des résultats"
+
 msgid "I confirm this account change."
 msgstr "Je confirme cette modification du compte."
 

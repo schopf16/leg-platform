@@ -430,6 +430,9 @@ msgstr "Ausgeblendete Aufgaben"
 msgid "Access and rights"
 msgstr "Zugang und Rechte"
 
+msgid "List of results"
+msgstr "Ergebnisliste"
+
 msgid "I confirm this account change."
 msgstr "Ich bestätige diese Kontoänderung."
 

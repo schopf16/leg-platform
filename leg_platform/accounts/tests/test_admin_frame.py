@@ -112,6 +112,7 @@ class FrameTemplateTests(SimpleTestCase):
             "Go to the navigation (below the page content)",
             "Hidden tasks",
             "Access and rights",
+            "List of results",
         )
         for language in ("de-ch", "fr", "it"):
             with translation.override(language):
@@ -144,9 +145,56 @@ class FrameTemplateTests(SimpleTestCase):
         self.assertRegex(media, r"thead th \{[^}]*text-transform: none;")
         self.assertRegex(media, r"thead th \.text,\s*#changelist #result_list thead th \.text a \{[^}]*padding-left: 0;")
         self.assertRegex(media, r"td\.field-email[^{]*\{\s*overflow-wrap: anywhere;")
-        # The three yes/no columns of the account list have upright headers (still the sort links).
-        self.assertRegex(media, r"th\.column-is_superuser \.text a \{[^}]*writing-mode: vertical-rl;")
+        # The three yes/no columns have horizontal headers (no rotated text anywhere) and are as narrow as their longest syllable.
+        self.assertRegex(media, r"th\.column-is_superuser \{[^}]*width: 1%;")
+        self.assertNotRegex(CSS, r"writing-mode")
         self.assertNotRegex(media, r"display:\s*none|visibility:\s*hidden|clip")
+
+    def test_a_yes_no_value_is_a_check_mark_or_a_quiet_dash_and_never_a_red_cross(self):
+        # Django prints an image with its text as alternative text; the image stays (so the text stays), it is drawn through a
+        # mask in the status tokens: green-ish check for yes, muted dash for no. Red (the status-bad token) only for a problem.
+        no_rule = re.search(r'\}\n\nimg\[src\$="/icon-no\.svg"\] \{([^}]*)\}', CSS).group(1)
+        yes_rule = re.search(r'\}\n\nimg\[src\$="/icon-yes\.svg"\] \{([^}]*)\}', CSS).group(1)
+        self.assertIn("var(--status-muted)", no_rule)
+        self.assertIn("admin-no.svg", no_rule)
+        self.assertIn("var(--status-ok)", yes_rule)
+        self.assertIn("admin-yes.svg", yes_rule)
+        self.assertNotIn("status-bad", no_rule + yes_rule)
+        self.assertNotIn("display: none", CSS[CSS.index('img[src$="/icon-yes.svg"]') :][:900])
+        static = ROOT / "static" / "img"
+        for name in ("admin-yes.svg", "admin-no.svg"):
+            with self.subTest(name=name):
+                self.assertTrue((static / name).is_file())
+
+    def test_the_colour_square_sits_right_next_to_its_field_and_has_a_line(self):
+        swatch = re.search(r"\.portal-swatch \{([^}]*)\}", CSS).group(1)
+        self.assertRegex(swatch, r"border: 2px solid var\(--body-fg\)")
+        self.assertRegex(
+            CSS,
+            r"flex-container:has\(> input\.portal-colour\) > \.portal-swatch \{\s*grid-column: 3;",
+        )
+        self.assertRegex(CSS, r"input\.portal-colour \{\s*grid-column: 2;")
+
+    def test_a_wide_window_uses_two_columns_for_the_account_form_and_the_portal_settings_only(self):
+        wide = CSS[CSS.index("@media (min-width: 1700px)") :]
+        wide = wide[: wide.index("\n}\n") + 3]
+        self.assertIn("column-count: 2;", wide)
+        self.assertIn("break-inside: avoid;", wide)
+        self.assertIn("column-span: all;", wide)
+        self.assertNotRegex(wide, r"\border:\s*-?\d")
+        for selector in re.findall(r"^\s+([^\n{]+?)[,{]\s*$", wide, re.M):
+            if "#content-main" in selector:
+                self.assertRegex(selector, r"\.model-(user|portalsettings)\.change-form #content-main")
+
+    def test_the_box_of_a_table_is_a_named_region_that_takes_the_keyboard_focus(self):
+        template = (ROOT / "templates" / "admin" / "change_list_results.html").read_text(encoding="utf-8")
+        self.assertRegex(template, r'<div class="results" role="region" tabindex="0" aria-label="\{% translate \'List of results\' %\}">')
+        self.assertNotRegex(template, r"\bstyle=|<script")
+
+    def test_the_first_steps_name_the_entry_first_and_its_status_right_next_to_it(self):
+        template = (ROOT / "templates" / "admin" / "index.html").read_text(encoding="utf-8")
+        self.assertRegex(template, r'(?s)<li>\s*<a href="\{\{ step\.url \}\}">.*?</a>\s*<span class="portal-state">')
+        self.assertRegex(CSS, r"\.group-grid \{[^}]*align-items: stretch;")
 
     def test_the_actions_of_a_form_follow_the_error_note_in_the_template(self):
         template = (ROOT / "templates" / "admin" / "change_form.html").read_text(encoding="utf-8")
@@ -385,6 +433,39 @@ class FrameOnEveryPageTests(TestCase):
             self.assertRegex(html, rf'<input type="checkbox" name="{field}"[^>]*id="id_{field}"')
             self.assertRegex(html, rf'<label[^>]*\bfor="id_{field}"[^>]*>{name}</label>')
         self.assertRegex(html, r"<div class=\"readonly\">\d{3} \d{3}</div>")  # the customer number as before
+
+    def test_the_account_list_is_a_named_region_and_every_yes_no_value_keeps_its_text(self):
+        html = client_of(self.administrator).get(reverse("admin:accounts_user_changelist")).content.decode()
+        self.assertIn('<div class="results" role="region" tabindex="0" aria-label="Ergebnisliste">', html)
+        # Every flag is an image whose alternative text stays (the picture is drawn by the stylesheet, the text is Django's).
+        flags = re.findall(r'<img src="[^"]*/icon-(yes|no)\.svg" alt="(True|False)">', html)
+        self.assertGreaterEqual(len(flags), 3 * 2)
+        self.assertEqual({(icon, alt) for icon, alt in flags}, {("yes", "True"), ("no", "False")})
+        # The sort links of the three flag columns are plain links (no rotated text).
+        for column in ("retention_obligation", "is_staff", "is_superuser"):
+            self.assertRegex(html, rf'(?s)<th scope="col" class="[^"]*column-{column}[^"]*">.*?<a role="button" href="[^"]*o=')
+        self.assertNotRegex(html, r"writing-mode")
+
+    def test_the_groups_of_a_wide_form_are_direct_children_of_the_form_body(self):
+        # The two columns of a form at 1700 px and more (CSS columns of ``form > div``) need the groups as its direct children,
+        # the error note and the actions of the page before them, and the save row after them.
+        for url, body_class in (
+            (reverse("admin:accounts_user_change", args=(self.member.pk,)), "model-user"),
+            (reverse("admin:accounts_portalsettings_change", args=(1,)), "model-portalsettings"),
+        ):
+            with self.subTest(url=url):
+                html = client_of(self.administrator).get(url).content.decode()
+                self.assertRegex(html, rf'<body class="[^"]*\b{body_class}\b[^"]*\bchange-form\b')
+                body = re.search(r'<form[^>]* id="\w+_form"[^>]*>(.*?)</form>', html, re.S).group(1)
+                first_group = body.index("<fieldset")
+                head = body[:first_group]
+                # Exactly one <div> (the body of the form) is open when the first group starts, the actions of the page come
+                # before it, and the save row follows the last group.
+                self.assertEqual(len(re.findall(r"<div\b", head)), 1)
+                self.assertNotIn("</div>", head)
+                self.assertIn('<ul class="object-tools">', head)
+                self.assertLess(body.index('<div class="submit-row">'), len(body))
+                self.assertGreater(body.index('<div class="submit-row">'), body.rindex("</fieldset>"))
 
     def test_a_popup_has_no_frame(self):
         response = client_of(self.administrator).get(reverse("admin:accounts_user_changelist") + "?_popup=1&_to_field=id")
