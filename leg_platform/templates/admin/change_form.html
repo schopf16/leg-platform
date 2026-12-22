@@ -1,8 +1,22 @@
 {% extends "admin/change_form.html" %}
-{% load i18n admin_urls admin_display %}
+{% load i18n admin_urls admin_display admin_modify %}
 {# Breadcrumb with the group of the start page (a link) instead of the app (design package, final spot check, 3). The way back to the #}
 {# list keeps the search, the filters and the page of the list: Django's preserved filters (add_preserved_filters), never an address #}
 {# of the request (D-150). A page that is the whole model (``is_single_page``, one row) has no list to go back to. #}
+{# The actions of the page (history, lifecycle, ...) are Django's object tools, moved from the page head into the form, directly #}
+{# after the error note: the error comes first in the document and on the screen, no reordering by style (D-150). A template that #}
+{# shows the tools to some accounts only overrides the block ``page-actions``. #}
+{% block object-tools %}{% endblock %}
+{% block field_sets %}
+{% block page-actions %}{% if change and not is_popup %}
+<ul class="object-tools">
+  {% block object-tools-items %}
+    {% change_form_object_tools %}
+  {% endblock %}
+</ul>
+{% endif %}{% endblock %}
+{{ block.super }}
+{% endblock %}
 {% block breadcrumbs %}
 {% url opts|admin_urlname:'changelist' as list_url %}{% add_preserved_filters list_url as back_url %}
 <ol class="breadcrumbs">

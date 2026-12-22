@@ -373,7 +373,8 @@ ol.breadcrumbs li[aria-current="page"] {
   content: "\2190\00a0";
 }
 
-/* The actions of a page sit under its title, at the left, next to the form (not at the far edge of a wide window). */
+/* The actions of a page sit under its title, at the left, next to the form (not at the far edge of a wide window). On a form they
+   follow the error note (templates/admin/change_form.html). */
 .object-tools {
   display: flex;
   flex-wrap: wrap;
@@ -381,6 +382,10 @@ ol.breadcrumbs li[aria-current="page"] {
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
+}
+
+.change-form .object-tools {
+  margin: 0 0 16px;
 }
 
 .object-tools li,
@@ -621,20 +626,56 @@ ul.messagelist {
   font-size: 0.875rem;
 }
 
-/* Below 1280 px the headers of a list wrap (long German words are hyphenated by the browser), so that a list of eight
-   columns uses the width of the page and does not scroll sideways at 1024 px. */
+/* Below 1280 px a list of eight columns must fit the width of the page without scrolling sideways, and nothing is left out: the
+   headers are written in small letters (a word of the header is the least width of its column; capitals are about a sixth
+   wider), the cells are narrower, and a long cell of an address or a name wraps. */
 @media (max-width: 1279px) {
   #changelist #result_list thead th {
     min-width: 0;
     white-space: normal;
     overflow-wrap: break-word;
     hyphens: auto;
+    font-size: 0.8125rem;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  #changelist #result_list thead th .text,
+  #changelist #result_list thead th .text a {
+    padding-right: 0;
+    padding-left: 0;
   }
 
   #changelist #result_list td,
   #changelist #result_list th {
     padding-right: 6px;
     padding-left: 6px;
+  }
+
+  #changelist #result_list td.field-email,
+  #changelist #result_list td.field-first_name,
+  #changelist #result_list td.field-last_name {
+    overflow-wrap: anywhere;
+  }
+
+  /* The three yes/no columns of the account list have long headers and cells with one icon: their headers stand upright (the
+     text is read from the bottom up), so that the columns are as narrow as their icons. The header is still a sort link. */
+  .model-user #changelist #result_list thead th.column-retention_obligation,
+  .model-user #changelist #result_list thead th.column-is_staff,
+  .model-user #changelist #result_list thead th.column-is_superuser {
+    width: 1%;
+    text-align: center;
+    vertical-align: bottom;
+  }
+
+  .model-user #changelist #result_list thead th.column-retention_obligation .text a,
+  .model-user #changelist #result_list thead th.column-is_staff .text a,
+  .model-user #changelist #result_list thead th.column-is_superuser .text a {
+    display: inline-block;
+    padding: 8px 0;
+    white-space: nowrap;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
   }
 }
 

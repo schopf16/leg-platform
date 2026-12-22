@@ -5,15 +5,18 @@ with Django's preserved filters, the notice for narrow windows, the colours, and
 import re
 from html import unescape
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
 
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.models import Group, Permission
+from django.template import Context, Template
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings, tag
 from django.urls import reverse
 from django.utils import translation
 
+from leg_platform.accounts.models import EmailText, LogNotificationSettings, User
 from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
 from leg_platform.branding import contrast
 
@@ -122,6 +125,34 @@ class FrameTemplateTests(SimpleTestCase):
                 self.assertNotIn("ß", back)
         with translation.override("de-ch"):
             self.assertEqual(translation.gettext(texts[0]), NOTICE)
+
+    def test_the_frame_uses_nothing_that_only_django_6_1_has(self):
+        # The declared minimum is Django 6.0.11 (pyproject.toml, requirements/minimum-constraints.txt, the CI matrix
+        # "minimum"): ``csp_nonce_attr`` and the library ``admin_filters`` are new in 6.1 (the portal's CSP uses no nonce,
+        # ``accounts/templatetags/admin_display.py`` replaces the library).
+        for path in [*ROOT.glob("templates/admin/**/*.html"), *ROOT.glob("*/templates/admin/**/*.html")]:
+            with self.subTest(template=path.relative_to(ROOT).as_posix()):
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("csp_nonce_attr", text)
+                self.assertNotRegex(text, r"\{% load [^%]*\badmin_filters\b")
+
+    def test_a_list_of_eight_columns_fits_1024_px_without_scrolling_sideways(self):
+        # The rule that makes the account list fit at 1024 px (measured in a browser: the table is as wide as its box): headers
+        # in small letters, narrow cells, a long address or name wraps. Nothing is hidden.
+        media = CSS[CSS.index("@media (max-width: 1279px) {\n  #changelist #result_list thead th") :]
+        media = media[: media.index("\n}\n") + 3]
+        self.assertRegex(media, r"thead th \{[^}]*text-transform: none;")
+        self.assertRegex(media, r"thead th \.text,\s*#changelist #result_list thead th \.text a \{[^}]*padding-left: 0;")
+        self.assertRegex(media, r"td\.field-email[^{]*\{\s*overflow-wrap: anywhere;")
+        # The three yes/no columns of the account list have upright headers (still the sort links).
+        self.assertRegex(media, r"th\.column-is_superuser \.text a \{[^}]*writing-mode: vertical-rl;")
+        self.assertNotRegex(media, r"display:\s*none|visibility:\s*hidden|clip")
+
+    def test_the_actions_of_a_form_follow_the_error_note_in_the_template(self):
+        template = (ROOT / "templates" / "admin" / "change_form.html").read_text(encoding="utf-8")
+        self.assertRegex(template, r"\{% block object-tools %\}\{% endblock %\}")
+        self.assertRegex(template, r"(?s)\{% block field_sets %\}.*?class=\"object-tools\".*?\{\{ block\.super \}\}")
+        self.assertNotRegex(CSS, r"\border:\s*-1")
 
     def test_the_notice_is_shown_below_900_px_and_nothing_is_hidden(self):
         self.assertRegex(CSS, r"\.desktop-notice \{\s*display: none;")
@@ -241,6 +272,43 @@ class FrameOnEveryPageTests(TestCase):
                 marked = re.findall(r'<a href="[^"]+" aria-current="page">([^<]+)</a>', sidebar)
                 self.assertEqual(marked, [name])
 
+    def test_the_error_note_comes_before_the_actions_of_the_page_in_the_document(self):
+        # The actions (history, lifecycle, ...) are in the form, after the error note; the page head holds title and subtitle only.
+        client = client_of(self.administrator)
+        url = reverse("admin:accounts_user_change", args=(self.member.pk,))
+        form = client.get(url).context["adminform"].form
+        data = {name: form[name].value() for name in form.fields if form[name].value() not in (None, False)}
+        data["first_name"] = "X" * 200  # longer than the field allows: the form is refused and shown again
+        response = client.post(url, data)
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        for page, label in ((html, "with errors"), (client.get(url).content.decode(), "without errors")):
+            with self.subTest(label):
+                head = page[page.index('<div class="titles-and-tools">') : page.index("</h1>")]
+                self.assertNotIn("object-tools", page[page.index('<div class="titles-and-tools">') : page.index('id="user_form"')])
+                self.assertIn("<h1", head)
+                self.assertEqual(page.count('class="object-tools"'), 1)
+                self.assertLess(page.index('id="user_form"'), page.index('class="object-tools"'))
+                self.assertLess(page.index('class="object-tools"'), page.index('class="module aligned'))
+        self.assertIn('class="errornote"', html)
+        self.assertLess(html.index('class="errornote"'), html.index('class="object-tools"'))
+        # Nothing was saved.
+        self.assertNotEqual(User.objects.get(pk=self.member.pk).first_name, "X" * 200)
+
+    def test_the_way_back_of_the_confirmation_page_never_leaves_the_site(self):
+        client = client_of(self.administrator)
+        delete = reverse("admin:auth_group_delete", args=(self.group.pk,))
+        for hostile in ("//evil.example/", "https://evil.example/", "next=//evil.example/", "javascript:alert(1)", "q=frame"):
+            with self.subTest(hostile=hostile):
+                html = client.get(delete + f"?_changelist_filters={quote(hostile)}").content.decode()
+                crumbs = re.search(r'<ol class="breadcrumbs">(.*?)</ol>', html, re.S).group(1)
+                links = re.findall(r'<a href="([^"]+)"', crumbs)
+                self.assertEqual(len(links), 4)  # home, the group of the start page, the list and the object
+                for link in links:
+                    parts = urlsplit(unescape(link))
+                    self.assertEqual((parts.scheme, parts.netloc), ("", ""), link)
+                    self.assertTrue(parts.path.startswith("/admin/"), link)
+
     def test_the_start_page_shows_first_steps_and_the_four_groups_as_cards_that_equal_the_navigation(self):
         html = client_of(self.administrator).get(INDEX).content.decode()
         self.assertIn('id="first-steps-title"', html)
@@ -329,6 +397,7 @@ class FrameOnEveryPageTests(TestCase):
 
 @tag("mariadb")
 class NavigationPerRoleTests(TestCase):
+    databases = {"default", "addresses"}  # the data-import pages read the directory
     @classmethod
     def setUpTestData(cls):
         cls.administrator = create_active_user("role.admin@example.org")
@@ -370,12 +439,91 @@ class NavigationPerRoleTests(TestCase):
         self.assertNotIn("/admin/community/", html)
         self.assertNotIn("/admin/addresses/", html)
 
-    def test_the_pages_that_the_navigation_does_not_offer_stay_closed_to_that_role(self):
-        client = client_of(self.some)
-        for name in ("logs", "logmenu", "failed_logins", "security_updates"):
-            with self.subTest(page=name):
-                self.assertNotEqual(client.get(reverse(f"admin:{name}")).status_code, 200)
-        self.assertNotEqual(client.get(reverse("admin:accounts_portalsettings_change", args=(1,))).status_code, 200)
+    def test_every_entry_of_the_navigation_opens_for_that_role(self):
+        # The counter-test to "the navigation equals get_app_list": what is shown can be opened (status 200, after the redirect
+        # of a page that is the whole model), for the roles that see anything.
+        for user in (self.administrator, self.some):
+            client = client_of(user)
+            entries = [(href, name) for _key, _title, group in self.sidebar(user) for href, name in group]
+            self.assertGreaterEqual(len(entries), 2)
+            for href, name in entries:
+                with self.subTest(user=user.pk, entry=name):
+                    self.assertEqual(client.get(href, follow=True).status_code, 200)
+
+    # What a staff account without the right gets from a page that its navigation does not offer: the status of the first
+    # request, not of a redirect. The log pages, the security updates, the Datahub and the portal settings are for system
+    # administrators or for a right that these roles do not hold.
+    CLOSED = (
+        ("logs", (), 403),
+        ("logmenu", (), 403),
+        ("failed_logins", (), 403),
+        ("security_updates", (), 403),
+        ("security_updates_settings", (), 403),
+        ("security_updates_lock", (), 403),
+        ("accounts_portalsettings_change", (1,), 403),
+        ("accounts_securityevent_changelist", (), 403),
+        ("accounts_graphconfiguration_changelist", (), 403),
+        ("auth_group_changelist", (), 403),
+        ("auth_group_add", (), 403),
+        ("community_location_changelist", (), 403),
+        ("community_gridoperator_changelist", (), 403),
+        ("datahub_datahubconfiguration_change", (1,), 403),
+        ("addresses_importrequest_changelist", (), 403),
+        ("addresses_housekeepingstatus_changelist", (), 403),
+        ("addresses_servicemunicipality_changelist", (), 403),
+    )
+
+    def test_the_pages_that_the_navigation_does_not_offer_are_closed_with_a_concrete_status(self):
+        for user in (self.some, self.nothing):
+            client = client_of(user)
+            for name, args, status in self.CLOSED:
+                with self.subTest(user=user.pk, page=name):
+                    self.assertEqual(client.get(reverse(f"admin:{name}", args=args)).status_code, status)
+
+    def test_an_action_page_without_the_right_refuses_the_post_and_changes_nothing(self):
+        member = create_active_user("role.member@example.org")
+        for user in (self.some, self.nothing):
+            client = client_of(user)
+            with self.subTest(user=user.pk):
+                lifecycle = reverse("admin:accounts_user_lifecycle", args=(member.pk, "block"))
+                self.assertEqual(client.post(lifecycle, {"confirm": "on"}).status_code, 403)
+                self.assertEqual(User.objects.get(pk=member.pk).status, member.status)
+                self.assertEqual(client.post(reverse("admin:security_updates_lock")).status_code, 403)
+                self.assertEqual(
+                    client.post(reverse("admin:logmenu_settings"), {"enabled": "on", "email": "x@example.org"}).status_code, 403
+                )
+                self.assertFalse(LogNotificationSettings.objects.filter(email="x@example.org").exists())
+                self.assertEqual(client.post(reverse("admin:auth_group_add"), {"name": "Not allowed"}).status_code, 403)
+                self.assertFalse(Group.objects.filter(name="Not allowed").exists())
+                portal = reverse("admin:accounts_portalsettings_change", args=(1,))
+                self.assertEqual(client.post(portal, {"name": "Changed"}).status_code, 403)
+
+    def test_the_page_of_the_logout_shows_no_navigation(self):
+        # Django renders the page of the logout with the context of the account that is leaving; the navigation must not
+        # depend on a template of Django that empties its block. The project redirects after the logout, so the page is
+        # rendered here without that redirect, and the navigation template is also rendered with the context of a leaving account.
+        with override_settings(LOGOUT_REDIRECT_URL=None):
+            response = client_of(self.some).post(reverse("admin:logout"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('id="nav-sidebar"', response.content.decode())
+        template = Template("{% include 'admin/nav_sidebar.html' %}")
+        apps = [{"name": "Group", "app_label": "users", "models": [{"admin_url": "/admin/x/", "name": "Entry"}]}]
+        leaving = template.render(Context({"available_apps": apps, "has_permission": False}))
+        self.assertNotIn("nav-sidebar", leaving)
+        self.assertIn('id="nav-sidebar"', template.render(Context({"available_apps": apps, "has_permission": True})))
+
+    def test_the_ways_back_are_links_only_for_an_account_that_may_view(self):
+        template = Template("{% load admin_display %}{% admin_may_view opts as may %}{{ may }}")
+        for user, expected in ((self.administrator, "True"), (self.some, "True"), (self.nothing, "False")):
+            request = RequestFactory().get(INDEX)
+            request.user = user
+            with self.subTest(user=user.pk):
+                self.assertEqual(template.render(Context({"request": request, "opts": EmailText._meta})), expected)
+        # A model that the administration does not know, and a request that is missing: no link.
+        request = RequestFactory().get(INDEX)
+        request.user = self.administrator
+        self.assertEqual(template.render(Context({"request": request, "opts": SimpleNamespace(model=object)})), "False")
+        self.assertEqual(template.render(Context({"opts": EmailText._meta})), "False")
 
     def test_a_staff_account_without_rights_gets_the_frame_without_a_navigation_and_one_message(self):
         response = client_of(self.nothing).get(INDEX)
