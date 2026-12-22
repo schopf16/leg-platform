@@ -5,6 +5,7 @@ and without the second factor. They are replaced by the portal's own pages, so t
 one login and one password change.
 """
 
+import django
 from django.conf import settings
 from django.contrib.admin.apps import AdminConfig
 from django.contrib.admin.sites import AdminSite
@@ -87,6 +88,9 @@ class PortalAdminSite(AdminSite):
         # The pages of a model show the group of the start page in the breadcrumb ("Inhalte >
         # Mailtexte"), not the name of the app (design package, final spot check, 3).
         context["portal_group"] = self._group_of_request(request)
+        # Where the page defines its actions: Django 6.0 inside its content block, Django 6.1 in the slot of the page head
+        # (``templates/admin/base.html`` shows the slot only where they are not in the content).
+        context["tools_in_content"] = django.VERSION < (6, 1)
         return context
 
     def _group_of_request(self, request):

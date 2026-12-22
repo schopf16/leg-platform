@@ -306,11 +306,11 @@ summary:focus-visible,
 
 @media (max-width: 1199px) {
   :root {
-    --portal-nav-width: 224px;
+    --portal-nav-width: 216px;
   }
 
   #content {
-    padding: 16px 20px 40px;
+    padding: 16px 16px 40px;
   }
 }
 
@@ -648,14 +648,19 @@ ul.messagelist {
 
   #changelist #result_list td,
   #changelist #result_list th {
-    padding-right: 6px;
-    padding-left: 6px;
+    padding-right: 4px;
+    padding-left: 4px;
   }
 
-  #changelist #result_list td.field-email,
   #changelist #result_list td.field-first_name,
   #changelist #result_list td.field-last_name {
     overflow-wrap: anywhere;
+  }
+
+  /* An e-mail address is one piece: it stays on one line (a broken address is hard to read and makes every row three lines
+     high); the other columns give way. */
+  #changelist #result_list td.field-email {
+    white-space: nowrap;
   }
 
   /* The three yes/no columns of the account list have long headers (and cells with one small icon): the header is written
@@ -665,7 +670,10 @@ ul.messagelist {
   .model-user #changelist #result_list thead th.column-is_staff,
   .model-user #changelist #result_list thead th.column-is_superuser {
     width: 1%;
+    min-width: 5rem;
     vertical-align: bottom;
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
   }
 
   .model-user #changelist #result_list td.field-retention_obligation,

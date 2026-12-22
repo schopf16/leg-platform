@@ -16,6 +16,7 @@ from django.test import Client, RequestFactory, SimpleTestCase, TestCase, overri
 from django.urls import reverse
 from django.utils import translation
 
+from leg_platform.accounts.admin_boolean import translated_boolean_icon
 from leg_platform.accounts.models import EmailText, LogNotificationSettings, User
 from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
 from leg_platform.branding import contrast
@@ -144,7 +145,10 @@ class FrameTemplateTests(SimpleTestCase):
         media = media[: media.index("\n}\n") + 3]
         self.assertRegex(media, r"thead th \{[^}]*text-transform: none;")
         self.assertRegex(media, r"thead th \.text,\s*#changelist #result_list thead th \.text a \{[^}]*padding-left: 0;")
-        self.assertRegex(media, r"td\.field-email[^{]*\{\s*overflow-wrap: anywhere;")
+        # An address stays in one piece (no break inside it); the names may wrap; the flag columns are narrow with their own header size.
+        self.assertRegex(media, r"td\.field-email \{\s*white-space: nowrap;")
+        self.assertRegex(media, r"td\.field-first_name,\s*#changelist #result_list td\.field-last_name \{\s*overflow-wrap: anywhere;")
+        self.assertRegex(media, r"th\.column-is_superuser \{[^}]*min-width: 5rem;[^}]*overflow-wrap: anywhere;")
         # The three yes/no columns have horizontal headers (no rotated text anywhere) and are as narrow as their longest syllable.
         self.assertRegex(media, r"th\.column-is_superuser \{[^}]*width: 1%;")
         self.assertNotRegex(CSS, r"writing-mode")
@@ -437,10 +441,18 @@ class FrameOnEveryPageTests(TestCase):
     def test_the_account_list_is_a_named_region_and_every_yes_no_value_keeps_its_text(self):
         html = client_of(self.administrator).get(reverse("admin:accounts_user_changelist")).content.decode()
         self.assertIn('<div class="results" role="region" tabindex="0" aria-label="Ergebnisliste">', html)
-        # Every flag is an image whose alternative text stays (the picture is drawn by the stylesheet, the text is Django's).
-        flags = re.findall(r'<img src="[^"]*/icon-(yes|no)\.svg" alt="(True|False)">', html)
+        # Every flag is an image whose alternative text (read by a screen reader) is the translated word, not Django's "True"/"False";
+        # the picture itself is drawn by the stylesheet.
+        flags = re.findall(r'<img src="[^"]*/icon-(yes|no)\.svg" alt="([^"]*)">', html)
         self.assertGreaterEqual(len(flags), 3 * 2)
-        self.assertEqual({(icon, alt) for icon, alt in flags}, {("yes", "True"), ("no", "False")})
+        self.assertEqual(set(flags), {("yes", "Ja"), ("no", "Nein")})
+        self.assertNotRegex(html, r'alt="(True|False|None)"')
+        for language, yes, no in (("fr", "Oui", "Non"), ("it", "Sì", "No")):
+            with self.subTest(language=language), translation.override(language):
+                self.assertIn(f'/icon-yes.svg" alt="{yes}">', translated_boolean_icon(True))
+                self.assertIn(f'/icon-no.svg" alt="{no}">', translated_boolean_icon(False))
+        with translation.override("de-ch"):
+            self.assertIn('/icon-unknown.svg" alt="Unbekannt">', translated_boolean_icon(None))
         # The sort links of the three flag columns are plain links (no rotated text).
         for column in ("retention_obligation", "is_staff", "is_superuser"):
             self.assertRegex(html, rf'(?s)<th scope="col" class="[^"]*column-{column}[^"]*">.*?<a role="button" href="[^"]*o=')
@@ -466,6 +478,23 @@ class FrameOnEveryPageTests(TestCase):
                 self.assertIn('<ul class="object-tools">', head)
                 self.assertLess(body.index('<div class="submit-row">'), len(body))
                 self.assertGreater(body.index('<div class="submit-row">'), body.rindex("</fieldset>"))
+
+    def test_the_actions_of_a_page_appear_once_on_every_version_of_django(self):
+        # Django 6.0 defines the block "object-tools" inside the content of a page, Django 6.1 beside the title: the frame shows its
+        # own slot only where the page does not (``tools_in_content``), so the buttons are there exactly once.
+        client = client_of(self.administrator)
+        for name, url in (
+            ("group list", reverse("admin:auth_group_changelist")),
+            ("location list", reverse("admin:community_location_changelist")),
+            ("account form", reverse("admin:accounts_user_change", args=(self.member.pk,))),
+            ("group form", reverse("admin:auth_group_change", args=(self.group.pk,))),
+        ):
+            with self.subTest(page=name):
+                html = client.get(url).content.decode()
+                self.assertEqual(html.count('class="object-tools"'), 1)
+        # The account list has no "add" button for an account (accounts register themselves): none, never two.
+        accounts = client.get(reverse("admin:accounts_user_changelist")).content.decode()
+        self.assertLessEqual(accounts.count('class="object-tools"'), 1)
 
     def test_a_popup_has_no_frame(self):
         response = client_of(self.administrator).get(reverse("admin:accounts_user_changelist") + "?_popup=1&_to_field=id")

@@ -393,7 +393,8 @@ AREAS: dict[str, Area] = {
     ),
     "admin": Area(
         "The administration: users, rights, email texts, Graph configuration, portal settings and the Datahub access.",
-        paths=("leg_platform/accounts/admin/", "leg_platform/admin_site.py", "leg_platform/community/admin.py",
+        paths=("leg_platform/accounts/admin/", "leg_platform/admin_site.py", "leg_platform/accounts/admin_boolean.py",
+               "leg_platform/community/admin.py",
                "leg_platform/community/raw_tables.py", "leg_platform/community/templatetags/",
                "leg_platform/log_views.py", "leg_platform/logfiles.py",
                "leg_platform/addresses/admin.py", "leg_platform/accounts/permission_names.py",

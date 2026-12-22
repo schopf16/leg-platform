@@ -107,8 +107,9 @@
               {% block content_title %}{% if title %}<h1>{{ title }}</h1>{% endif %}{% endblock %}
               {% block content_subtitle %}{% if subtitle %}<h2>{{ subtitle }}</h2>{% endif %}{% endblock %}
             </div>
-            {% block object-tools %}{% endblock %}
-          </div>
+            {# Django 6.1 puts the actions of a page into this slot; Django 6.0's pages define the block inside their own content block, #}
+            {# so the slot stays empty there (otherwise the tools would appear twice). #}
+            {% if not tools_in_content %}{% block object-tools %}{% endblock %}{% endif %}
           {% block content %}
             {{ content }}
           {% endblock %}
