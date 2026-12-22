@@ -621,6 +621,23 @@ ul.messagelist {
   font-size: 0.875rem;
 }
 
+/* Below 1280 px the headers of a list wrap (long German words are hyphenated by the browser), so that a list of eight
+   columns uses the width of the page and does not scroll sideways at 1024 px. */
+@media (max-width: 1279px) {
+  #changelist #result_list thead th {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
+
+  #changelist #result_list td,
+  #changelist #result_list th {
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+}
+
 /* ---- Forms: a readable width; the label at the left of its field, the field's own help and errors under each other next to it;
    the save row right under the form (in the normal flow) ---- */
 .change-form #content-main {
