@@ -8,15 +8,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
 
+from unittest import mock
+
 from django.conf import settings
 from django.contrib import admin
+from django.contrib.admin.templatetags import admin_list
 from django.contrib.auth.models import Group, Permission
+from django.core.exceptions import ImproperlyConfigured
 from django.template import Context, Template
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings, tag
 from django.urls import reverse
 from django.utils import translation
 
-from leg_platform.accounts.admin_boolean import translated_boolean_icon
+from leg_platform.accounts.admin_boolean import install_translated_boolean_icon, translated_boolean_icon
 from leg_platform.accounts.models import EmailText, LogNotificationSettings, User
 from leg_platform.accounts.tests.helpers import VerifiedClient, create_active_user
 from leg_platform.branding import contrast
@@ -41,6 +45,40 @@ def staff_with(email, *codenames):
     staff.set_privileges(is_staff=True, is_superuser=False)
     staff.user_permissions.set(Permission.objects.filter(codename__in=codenames))
     return staff
+
+
+def element_html(html, class_name):
+    """The markup of the first element with this class, up to its own closing tag (void tags have none); "" if it is not closed."""
+    from html.parser import HTMLParser
+
+    void = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+    class Finder(HTMLParser):
+        depth = None
+        start = end = None
+
+        def handle_starttag(self, tag, attrs):
+            if self.start is None and class_name in (dict(attrs).get("class") or "").split():
+                self.start, self.depth = self.getpos(), 1
+            elif self.depth is not None and self.end is None and tag not in void:
+                self.depth += 1
+
+        def handle_endtag(self, tag):
+            if self.depth is not None and self.end is None and tag not in void:
+                self.depth -= 1
+                if self.depth == 0:
+                    self.end = self.getpos()
+
+    finder = Finder()
+    finder.feed(html)
+    if finder.start is None or finder.end is None:
+        return ""
+    lines = html.split("\n")
+
+    def offset(position):
+        return sum(len(line) + 1 for line in lines[: position[0] - 1]) + position[1]
+
+    return html[offset(finder.start) : offset(finder.end)]
 
 
 def sidebar_of(html):
@@ -310,6 +348,11 @@ class FrameOnEveryPageTests(TestCase):
                     self.assertIn("src=", script)
                 self.assertNotRegex(html, r"""<(?:link|script|img|iframe|source)\b[^>]*(?:href|src)=["']https?://""")
                 self.assertNotIn("ß", html)
+                # The head of the page (title and actions) is closed before the content: the content is not inside of it.
+                head_of_page = element_html(html, "titles-and-tools")
+                self.assertIn("<h1", head_of_page)
+                self.assertNotIn("content-main", head_of_page)
+                self.assertNotIn('class="module', head_of_page)
 
     def test_the_navigation_of_a_page_marks_exactly_the_page_that_is_shown(self):
         client = client_of(self.administrator)
@@ -505,6 +548,32 @@ class FrameOnEveryPageTests(TestCase):
         self.assertNotIn('id="header"', html)
 
 
+class TranslatedBooleanIconInstallTests(SimpleTestCase):
+    """``accounts/admin_boolean.py`` replaces a private function of Django: it must say so at start-up when it is gone."""
+
+    def test_it_is_installed_in_the_running_application(self):
+        self.assertIs(admin_list._boolean_icon, translated_boolean_icon)
+
+    def test_a_function_that_is_not_callable_stops_the_start_loudly(self):
+        with mock.patch.object(admin_list, "_boolean_icon", new=None):
+            with self.assertRaisesMessage(ImproperlyConfigured, "_boolean_icon is gone"):
+                install_translated_boolean_icon()
+            self.assertIsNone(admin_list._boolean_icon)  # nothing was replaced
+
+    def test_a_function_that_is_missing_stops_the_start_loudly(self):
+        with mock.patch.object(admin_list, "_boolean_icon", new=translated_boolean_icon):
+            delattr(admin_list, "_boolean_icon")
+            with self.assertRaisesMessage(ImproperlyConfigured, "_boolean_icon is gone"):
+                install_translated_boolean_icon()
+            self.assertFalse(hasattr(admin_list, "_boolean_icon"))
+        self.assertIs(admin_list._boolean_icon, translated_boolean_icon)  # restored by the patch
+
+    def test_an_existing_function_is_replaced(self):
+        with mock.patch.object(admin_list, "_boolean_icon", new=lambda value: "Django's"):
+            install_translated_boolean_icon()
+            self.assertIs(admin_list._boolean_icon, translated_boolean_icon)
+
+
 @tag("mariadb")
 class NavigationPerRoleTests(TestCase):
     databases = {"default", "addresses"}  # the data-import pages read the directory
@@ -612,6 +681,62 @@ class NavigationPerRoleTests(TestCase):
                         self.assertEqual(response.status_code, 302)
                         self.assertTrue(urlsplit(response["Location"]).path.endswith("/login/"), response["Location"])
         self.assertEqual(User.objects.filter(is_superuser=True).count(), 1)
+
+    def test_a_staff_account_with_view_rights_cannot_write_through_any_method_of_the_pages_it_is_offered(self):
+        # The offered pages (accounts, e-mail texts) are view-only for this role. A POST is refused (403); the other methods
+        # are no write in Django's admin (the page is shown as for a GET, 200): nothing changes.
+        member = create_active_user("role.readonly@example.org", first_name="Rolf", last_name="Readonly")
+        EmailText.objects.ensure_all()
+        text = EmailText.objects.get(key=EmailText.Key.PASSWORD_RESET)
+        subject = text.subject
+        client = client_of(self.some)
+        pages = (
+            reverse("admin:accounts_user_change", args=(member.pk,)),
+            reverse("admin:accounts_emailtext_change", args=(text.pk,)),
+        )
+        for url in pages:
+            with self.subTest(page=url, method="post"):
+                self.assertEqual(client.post(url, {"first_name": "Changed", "subject": "Changed", "_save": "Save"}).status_code, 403)
+            for method in ("put", "patch", "delete"):
+                with self.subTest(page=url, method=method):
+                    response = getattr(client, method)(url, {"first_name": "Changed", "subject": "Changed"})
+                    # Django treats a method other than POST as the display of the page: 200, and no write.
+                    self.assertEqual(response.status_code, 200, (url, method))
+                    self.assertNotIn("Changed", response.content.decode())
+        # The list pages and the delete pages: no action and no deletion. A list answers a POST with the list (the action is
+        # refused without a right), a delete page refuses every method.
+        for url, data, status in (
+            (reverse("admin:accounts_user_changelist"), {"action": "delete_selected", "_selected_action": [member.pk]}, 200),
+            (reverse("admin:accounts_user_delete", args=(member.pk,)), {"post": "yes"}, 403),
+            (reverse("admin:accounts_emailtext_delete", args=(text.pk,)), {"post": "yes"}, 403),
+        ):
+            for method in ("post", "put", "patch", "delete"):
+                with self.subTest(page=url, method=method):
+                    self.assertEqual(getattr(client, method)(url, data).status_code, status)
+        member.refresh_from_db()
+        text.refresh_from_db()
+        self.assertEqual((member.first_name, member.last_name, member.status), ("Rolf", "Readonly", member.status))
+        self.assertTrue(User.objects.filter(pk=member.pk).exists())
+        self.assertEqual(text.subject, subject)
+        self.assertTrue(EmailText.objects.filter(pk=text.pk).exists())
+
+    def test_a_customer_and_a_visitor_cannot_write_through_any_method(self):
+        member = create_active_user("role.untouched@example.org", first_name="Ulla", last_name="Untouched")
+        pages = (
+            reverse("admin:accounts_user_changelist"),
+            reverse("admin:accounts_user_change", args=(member.pk,)),
+            reverse("admin:accounts_user_delete", args=(member.pk,)),
+        )
+        for label, client in (("customer", client_of(self.customer)), ("visitor", Client())):
+            for url in pages:
+                for method in ("put", "patch", "delete"):
+                    with self.subTest(role=label, page=url, method=method):
+                        response = getattr(client, method)(url, {"first_name": "Changed"})
+                        self.assertEqual(response.status_code, 302)
+                        self.assertTrue(urlsplit(response["Location"]).path.endswith("/login/"), response["Location"])
+        member.refresh_from_db()
+        self.assertEqual((member.first_name, member.status), ("Ulla", member.status))
+        self.assertTrue(User.objects.filter(pk=member.pk).exists())
 
     def test_the_recovery_page_for_a_staff_account_without_rights_shows_only_name_and_number(self):
         # D-106 (owner decision 2026-10-22): an active staff account without any right may start the recovery of a sign-in
