@@ -1,7 +1,8 @@
 {% load i18n %}{# The side navigation of the administration (D-150): on every page, the four groups of admin_site.py all open, the current #}
 {# page marked. Only what get_app_list shows to this account is listed (an account that may see nothing gets no navigation); #}
-{# hiding an entry is no authorisation. No toggle, no script. #}
-{% if available_apps %}
+{# hiding an entry is no authorisation. No toggle, no script. ``has_permission`` is checked here, too: the page of the logout #}
+{# is rendered with the context of the account that is just leaving (Django's AdminSite.logout). #}
+{% if has_permission and available_apps %}
 <nav id="nav-sidebar" aria-label="{% translate 'Sidebar' %}">
   {% include 'admin/app_list.html' with app_list=available_apps %}
 </nav>
